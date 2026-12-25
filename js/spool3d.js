@@ -18,7 +18,7 @@ export function shapeOf(size, most = {}) {
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
 export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand)] });
-const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54 }; // the reels whose thread starts further out
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4 }; // the reels whose thread starts further out
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
 const TAU = Math.PI * 2;
@@ -106,11 +106,18 @@ function ladder({ radius, core }) {
   return mergeGeometries(parts);
 }
 
+// A thin ring near the edge, and pairs of thin lines between the windows.
+function panels({ radius, core }) {
+  const end = radius - 0.095, parts = [ring(core + 0.05), ring(end)];
+  if (end > core + 0.15) for (let k = 0; k < 6; k++) for (const side of [-1, 1]) parts.push(rib(k * Math.PI / 3 - Math.PI / 3 + side * 0.022, core + 0.05, end, 0.008));
+  return mergeGeometries(parts);
+}
+
 function sideGeometry(style, detail, { radius, hole, core }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, radius - 0.012, 0, TAU, false);
   const middle = new THREE.Path();
-  middle.absarc(0, 0, style === 'seven' ? core - 0.03 : hole, 0, TAU, true);
+  middle.absarc(0, 0, ['seven', 'five'].includes(style) ? core - 0.03 : hole, 0, TAU, true);
   shape.holes.push(middle);
   if (style === 'paper') {
     for (let k = 0; k < 2; k++) {
@@ -130,6 +137,10 @@ function sideGeometry(style, detail, { radius, hole, core }) {
     const from = core + 0.05, to = radius - 0.125, round = Math.min(0.07, (to - from) / 3);
     if (round > 0.03) for (let k = 1; k < 8; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 4, 0.33, from, to, round));
     for (const degrees of [79, 101, 259, 281]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.045, radius - 0.105, radius - 0.08, 0.01));
+  } else if (style === 'five') { // five windows that are lower, and small ones at the edge to hold the end
+    const from = core + 0.1, to = radius - 0.19, round = Math.min(0.06, (to - from) / 3);
+    if (round > 0.03) for (let k = 1; k < 6; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 3, 0.37, from, to, round));
+    for (const degrees of [81, 99, 261, 279]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.03, radius - 0.085, radius - 0.062, 0.01));
   } else if (style === 'spikes') { // closed, but for two openings between the hub and the drum
     for (const [degrees, half] of [[195, 0.68], [-22, 0.56]]) shape.holes.push(windowPath(degrees * Math.PI / 180, half, hole + 0.02, core - 0.03, 0.02));
   } else if (style === 'glass') { // closed, but for six openings between the hub and the drum
@@ -156,7 +167,7 @@ function sideGeometry(style, detail, { radius, hole, core }) {
     depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : style === 'seven' ? 20 : 36,
   });
   g.translate(0, 0, -(WALL - 0.02) / 2);
-  const relief = { spikes, rays, glass: ladder }[style];
+  const relief = { spikes, rays, glass: ladder, five: panels }[style];
   return relief ? mergeGeometries([plain(g), relief({ radius, core })]) : plain(g);
 }
 
@@ -179,12 +190,12 @@ function reelGeometry(style, side, detail, size = USUAL) {
       parts.push(lip);
     }
   }
-  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = ['seven', 'spikes', 'glass'].includes(style), tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
+  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = ['seven', 'five', 'spikes', 'glass'].includes(style), tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
   const start = open ? core - 0.03 : hole + tube - 0.005, wall = open ? 0 : WALL; // `open`: a gap between the hub and the drum
   const hub = lathe([[hole, from], [hole + tube, from], [hole + tube, to], [hole, to], [hole, from]].reverse(), seg);
   const drum = lathe([[start, from + (side > 0 ? 0 : wall)], [core - 0.012, from + (side > 0 ? 0 : wall)], [core - 0.012, to - (side < 0 ? 0 : wall)], [start, to - (side < 0 ? 0 : wall)]].reverse(), seg);
   for (const g of [hub, drum]) { g.rotateZ(Math.PI / 2); parts.push(g); }
-  if (style === 'seven' && start > hole + tube) {
+  if (['seven', 'five'].includes(style) && start > hole + tube) {
     for (let k = 0; k < 4; k++) {
       const rib = plain(new THREE.BoxGeometry(to - from - (side ? 0.012 : 0.024), start - hole - tube + 0.012, 0.016));
       rib.translate((from + to) / 2 + side * -0.006, (start + hole + tube) / 2, 0);
@@ -414,7 +425,7 @@ function threadMaterial(spool, bambu, turns) {
 
 /* ---------- reel styles and sticker ---------- */
 
-export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : 'black');
+export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
