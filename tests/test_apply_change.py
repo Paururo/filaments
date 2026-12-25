@@ -1,56 +1,60 @@
+import json
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from apply_change import ChangeError, apply, parse  # noqa: E402
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "scripts"))
+from apply_change import FIELDS, ChangeError, apply_all, parse  # noqa: E402
 
-SPOOL = {"brand": "Example", "material": "PLA", "colour": "Red, dark", "code": "",
-         "hex": "#aa0000", "total_g": "1000", "left_g": "400", "status": "open",
-         "location": "", "notes": ""}
 DAY = "2026-01-01"
+START = [dict(zip(FIELDS, row)) for row in (
+    ["F002", "Example", "PLA", "White", "", "#FFFFFF", "1000", "480", "open", "Box", "2025-12-01", ""],
+    ["F007", "Example", "PETG", "Green", "77", "#00AA44", "1000", "", "open", "", "2025-12-02", "dry it"],
+)]
 
 
-def add(rows, **extra):
-    return apply(rows, {"action": "add", "spool": {**SPOOL, **extra}}, DAY)[0]
+def results():
+    """What the script does with each shared case. tests/data.test.js compares the page with it."""
+    out = []
+    for case in json.loads((HERE / "cases.json").read_text(encoding="utf-8")):
+        try:
+            out.append({"name": case["name"], "rows": apply_all(START, case["changes"], DAY)[0]})
+        except ChangeError:
+            out.append({"name": case["name"], "rows": None})
+    return {"start": START, "day": DAY, "results": out}
 
 
 class Changes(unittest.TestCase):
-    def test_add_gives_consecutive_ids(self):
-        rows, message = apply(add([]), {"action": "add", "count": 2, "spool": SPOOL}, DAY)
-        self.assertEqual([r["id"] for r in rows], ["F001", "F002", "F003"])
-        self.assertIn("F002, F003", message)
-        self.assertEqual(rows[0]["hex"], "#AA0000")
+    def test_shared_cases(self):
+        cases = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
+        for case, result in zip(cases, results()["results"], strict=True):
+            with self.subTest(case["name"]):
+                self.assertEqual(result["rows"] is None, case.get("error", False))
 
-    def test_update_keeps_the_rest(self):
-        rows, _ = apply(add([]), {"action": "update", "id": "F001",
-                                  "spool": {"left_g": "120", "id": "F999", "added": "x"}}, DAY)
-        self.assertEqual((rows[0]["id"], rows[0]["left_g"], rows[0]["added"], rows[0]["colour"]),
-                         ("F001", "120", DAY, "Red, dark"))
+    def test_messages(self):
+        remove = [{"action": "remove", "id": "F002"}, {"action": "remove", "id": "F007"}]
+        self.assertEqual(apply_all(START, remove[:1], DAY)[1], "Removed F002: Example PLA White.")
+        self.assertEqual(apply_all(START, remove, DAY)[1],
+                         "Save 2 changes\n\nRemoved F002: Example PLA White.\nRemoved F007: Example PETG Green.")
 
-    def test_empty_means_zero_grams(self):
-        rows, _ = apply(add([]), {"action": "update", "id": "F001", "spool": {"status": "empty"}}, DAY)
-        self.assertEqual(rows[0]["left_g"], "0")
-
-    def test_remove(self):
-        self.assertEqual(apply(add([]), {"action": "remove", "id": "F001"}, DAY)[0], [])
-
-    def test_bad_changes_are_refused(self):
-        for extra in ({"hex": "red"}, {"left_g": "2000"}, {"left_g": "-5"}, {"left_g": "1.5"},
-                      {"status": "lost"}, {"brand": " "}):
-            with self.subTest(extra), self.assertRaises(ChangeError):
-                add([], **extra)
-        for change in ({"action": "remove", "id": "F009"}, {"action": "drop"},
-                       {"action": "add", "count": 99, "spool": SPOOL}):
-            with self.subTest(change), self.assertRaises(ChangeError):
-                apply([], change, DAY)
+    def test_too_many_spools(self):
+        spool = {"brand": "B", "material": "PLA", "colour": "C", "hex": "#000000", "status": "open"}
+        for count in (0, 21, "many"):
+            with self.subTest(count), self.assertRaises(ChangeError):
+                apply_all(START, [{"action": "add", "count": count, "spool": spool}], DAY)
 
     def test_parse(self):
-        self.assertEqual(parse('text\n```json\n{"action": "add"}\n```\n'), {"action": "add"})
-        for body in ("", "no block", "```json\n{oops}\n```", "```json\n[1]\n```"):
+        self.assertEqual(parse('text\n```json\n{"action": "add"}\n```\n'), [{"action": "add"}])
+        self.assertEqual(parse('```json\n{"changes": [{"action": "add"}]}\n```'), [{"action": "add"}])
+        for body in ("", "no block", "```json\n{oops}\n```", "```json\n[1]\n```",
+                     '```json\n{"changes": []}\n```', '```json\n{"changes": [1]}\n```'):
             with self.subTest(body), self.assertRaises(ChangeError):
                 parse(body)
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--results"]:
+        print(json.dumps(results()))
+    else:
+        unittest.main()

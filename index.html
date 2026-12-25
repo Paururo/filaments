@@ -1,100 +1,117 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Filament shelf</title>
-  <meta name="description" content="The 3D printing filaments I have at home, and how much is left of each.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%2322262A'/%3E%3Ccircle cx='50' cy='50' r='27' fill='none' stroke='%23D0503F' stroke-width='24'/%3E%3Ccircle cx='50' cy='50' r='11' fill='%23F6F6F2'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..700&family=DM+Sans:opsz,wght@9..40,400..700&display=swap">
-  <link rel="stylesheet" href="style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Filament shelf</title>
+<meta name="description" content="The 3D printing filaments I have, on a shelf you can look around.">
+<meta name="theme-color" content="#8FA79B">
+<meta property="og:title" content="Filament shelf">
+<meta property="og:description" content="The 3D printing filaments I have, on a shelf you can look around.">
+<meta property="og:image" content="https://paururo.github.io/filaments/images/shelf.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2317201D'/%3E%3Ccircle cx='16' cy='16' r='12.5' fill='%23F08A2C'/%3E%3Cpath d='M16 6.5a9.5 9.5 0 0 1 9.5 9.5M16 9.5a6.5 6.5 0 0 1 6.5 6.5' fill='none' stroke='%23B85E10' stroke-width='1.2'/%3E%3Ccircle cx='16' cy='16' r='4.5' fill='%2317201D'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%238FA79B'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="style.css?v=6a5ed673">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js",
+    "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.core.js": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.core.min.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+    "./js/bag.js": "./js/bag.js?v=336a68fd",
+    "./js/data.js": "./js/data.js?v=7d1ade95",
+    "./js/dom.js": "./js/dom.js?v=df063aa3",
+    "./js/panels/card.js": "./js/panels/card.js?v=63c87efb",
+    "./js/panels/filters.js": "./js/panels/filters.js?v=c4dfa8a1",
+    "./js/panels/form.js": "./js/panels/form.js?v=83b7095d",
+    "./js/panels/map.js": "./js/panels/map.js?v=ea73a2ee",
+    "./js/panels/numbers.js": "./js/panels/numbers.js?v=a0fa6220",
+    "./js/panels/saving.js": "./js/panels/saving.js?v=bf9f7b28",
+    "./js/panels/stickers.js": "./js/panels/stickers.js?v=631b047c",
+    "./js/panels/table.js": "./js/panels/table.js?v=2b436fad",
+    "./js/panels/tryout.js": "./js/panels/tryout.js?v=ea4006d9",
+    "./js/parts.js": "./js/parts.js?v=3fe640c4",
+    "./js/pieces.js": "./js/pieces.js?v=c972072b",
+    "./js/printers.js": "./js/printers.js?v=719ef632",
+    "./js/qr.js": "./js/qr.js?v=690a97a8",
+    "./js/scale.js": "./js/scale.js?v=cf659fb9",
+    "./js/spool3d.js": "./js/spool3d.js?v=7436bbad",
+    "./js/stage.js": "./js/stage.js?v=7337012c",
+    "./js/store.js": "./js/store.js?v=db9a09fa",
+    "./js/textures.js": "./js/textures.js?v=1b31f744",
+    "./js/workshop.js": "./js/workshop.js?v=9cb8f03e",
+    "./js/world.js": "./js/world.js?v=396b3d87"
+  }
+}
+</script>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.core.min.js" crossorigin>
+<link rel="modulepreload" href="js/bag.js?v=336a68fd">
+<link rel="modulepreload" href="js/data.js?v=7d1ade95">
+<link rel="modulepreload" href="js/dom.js?v=df063aa3">
+<link rel="modulepreload" href="js/panels/card.js?v=63c87efb">
+<link rel="modulepreload" href="js/panels/filters.js?v=c4dfa8a1">
+<link rel="modulepreload" href="js/panels/form.js?v=83b7095d">
+<link rel="modulepreload" href="js/panels/map.js?v=ea73a2ee">
+<link rel="modulepreload" href="js/panels/numbers.js?v=a0fa6220">
+<link rel="modulepreload" href="js/panels/saving.js?v=bf9f7b28">
+<link rel="modulepreload" href="js/panels/stickers.js?v=631b047c">
+<link rel="modulepreload" href="js/panels/table.js?v=2b436fad">
+<link rel="modulepreload" href="js/panels/tryout.js?v=ea4006d9">
+<link rel="modulepreload" href="js/parts.js?v=3fe640c4">
+<link rel="modulepreload" href="js/pieces.js?v=c972072b">
+<link rel="modulepreload" href="js/printers.js?v=719ef632">
+<link rel="modulepreload" href="js/qr.js?v=690a97a8">
+<link rel="modulepreload" href="js/scale.js?v=cf659fb9">
+<link rel="modulepreload" href="js/spool3d.js?v=7436bbad">
+<link rel="modulepreload" href="js/stage.js?v=7337012c">
+<link rel="modulepreload" href="js/store.js?v=db9a09fa">
+<link rel="modulepreload" href="js/textures.js?v=1b31f744">
+<link rel="modulepreload" href="js/workshop.js?v=9cb8f03e">
+<link rel="modulepreload" href="js/world.js?v=396b3d87">
+<script type="module" src="js/app.js?v=c76f2c11"></script>
 </head>
-<body>
-  <header>
-    <div>
-      <h1>Filament shelf</h1>
-      <p id="summary" aria-live="polite">Loading the shelf</p>
-    </div>
-    <button type="button" class="primary" id="add">Add a spool</button>
-  </header>
+<body data-mode="shelf">
 
-  <main>
-    <section class="tools" id="tools" aria-label="Filters" hidden>
-      <label class="search">Search
-        <input type="search" id="q" placeholder="Colour, brand, code, place">
-      </label>
-      <label>Material <select id="material"></select></label>
-      <label>Status
-        <select id="status">
-          <option value="">Not empty</option>
-          <option value="sealed">Sealed</option>
-          <option value="open">Open</option>
-          <option value="low">Running low</option>
-          <option value="empty">Empty</option>
-          <option value="all">All</option>
-        </select>
-      </label>
-      <label>Sort by
-        <select id="sort">
-          <option value="colour">Colour</option>
-          <option value="left">Least left</option>
-          <option value="material">Material</option>
-          <option value="id">Number</option>
-        </select>
-      </label>
-      <div class="match">
-        <label>Find the closest to <input type="color" id="target" value="#3E9B5A"></label>
-        <button type="button" id="unmatch" hidden>Clear</button>
-      </div>
-    </section>
+<canvas id="scene" role="img" aria-label="A shelf with the spools and two printers. The List button shows the same spools as a table."></canvas>
 
-    <ul id="shelf" class="shelf"></ul>
-    <div id="notice" class="notice" hidden></div>
-  </main>
+<header id="top">
+  <div class="name">
+    <h1>Filament shelf</h1>
+    <p id="summary" role="status">Fetching the spools</p>
+  </div>
+  <form id="tools" role="search">
+    <input id="search" type="search" placeholder="Search" aria-label="Search the spools" autocomplete="off" spellcheck="false">
+    <button id="filter" type="button" class="button"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5h9M15.5 5.5h2M2.5 14.5h2M8.5 14.5h9"/><circle cx="13.5" cy="5.5" r="2"/><circle cx="6.5" cy="14.5" r="2"/></svg><span>Filters</span></button>
+    <button id="list" type="button" class="button" aria-pressed="false"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.8h10M7 10h10M7 15.2h10M3.2 4.8h.01M3.2 10h.01M3.2 15.2h.01"/></svg><span>List</span></button>
+  </form>
+  <div class="actions">
+    <button id="light" type="button" class="round"></button>
+    <button id="save" type="button" class="button" hidden><span></span></button>
+    <button id="add" type="button" class="button main"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5v13M3.5 10h13"/></svg><span>Add a spool</span></button>
+  </div>
+</header>
 
-  <footer>
-    <p>Data: <a href="https://github.com/Paururo/filaments/blob/main/data/filaments.csv">filaments.csv</a>.
-      Code: <a href="https://github.com/Paururo/filaments">Paururo/filaments</a>.</p>
-  </footer>
+<div id="under">
+  <p id="example" hidden>These spools are an example. <button id="start" type="button">Add your first spool</button> to start the real shelf.</p>
+  <div id="chips"></div>
+</div>
 
-  <dialog id="dialog" aria-labelledby="dialog-title">
-    <form id="form" autocomplete="off">
-      <h2 id="dialog-title">Add a spool</h2>
-      <div class="fields">
-        <label>Brand <input name="brand" list="brands" required maxlength="60"></label>
-        <label>Material <input name="material" list="materials" required maxlength="60"></label>
-        <label>Colour name <input name="colour" list="colours" required maxlength="60"></label>
-        <label>Colour code <input name="code" maxlength="30"></label>
-        <label>Colour <input type="color" name="hex" value="#FFFFFF"></label>
-        <label>Status
-          <select name="status">
-            <option value="sealed">Sealed</option>
-            <option value="open">Open</option>
-            <option value="empty">Empty</option>
-          </select>
-        </label>
-        <label>Full spool (g) <input name="total_g" type="number" inputmode="numeric" min="0" max="99999" step="1" value="1000"></label>
-        <label>Left (g) <input name="left_g" type="number" inputmode="numeric" min="0" max="99999" step="1" placeholder="Not weighed"></label>
-        <label>Place <input name="location" maxlength="60"></label>
-        <label id="count-field">How many <input name="count" type="number" inputmode="numeric" min="1" max="20" step="1" value="1"></label>
-        <label class="wide">Notes <input name="notes" maxlength="200"></label>
-      </div>
-      <p class="error" id="error" role="alert" hidden></p>
-      <p class="hint">This opens GitHub with the change written. Press Create there and it is saved in about a minute. Only the owner can save changes.</p>
-      <div class="buttons">
-        <button type="button" id="remove" class="danger">Remove</button>
-        <span></span>
-        <button type="button" id="cancel">Cancel</button>
-        <button type="submit" class="primary" id="save">Continue on GitHub</button>
-      </div>
-      <datalist id="brands"></datalist>
-      <datalist id="materials"></datalist>
-      <datalist id="colours"></datalist>
-    </form>
-  </dialog>
+<main id="page" hidden></main>
+<aside id="panel" hidden></aside>
 
-  <script src="app.js" type="module"></script>
+<nav id="dock" aria-label="Parts of the page">
+  <button type="button" data-mode="shelf" aria-current="page"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 9.4h16M2 17.6h16"/><circle cx="6" cy="5.9" r="3.2"/><circle cx="13.6" cy="5.9" r="3.2"/><circle cx="6" cy="14.1" r="3.2"/></svg><span>Shelf</span></button>
+  <button type="button" data-mode="try" class="only-3d"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2.8h14v14.4H3zM3 14h14M10 2.8v3M8.2 5.8h3.6L10 8.2z"/><path d="M7.4 14v-2.6h5.2V14"/></svg><span>Try colours</span></button>
+  <button type="button" data-mode="map" class="only-3d"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="10.6" rx="8" ry="3.6"/><path d="M10 2v16"/><circle cx="4.6" cy="7" r="1.7"/><circle cx="14.6" cy="5" r="1.7"/><circle cx="13.6" cy="15" r="1.7"/></svg><span>Colour map</span></button>
+  <button type="button" data-mode="numbers"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 17V9.5M8 17V3.5M12.5 17v-5.5M17 17V7"/></svg><span>Numbers</span></button>
+  <button type="button" data-mode="stickers"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h5.2v5.2H3zM11.8 3H17v5.2h-5.2zM3 11.8h5.2V17H3zM11.8 11.8h2v2h-2zM17 11.8v2.4M12 17h2.2M17 17h.01"/></svg><span>Stickers</span></button>
+</nav>
+
+<div id="tip" aria-hidden="true"></div>
+<div id="toast" role="status"></div>
+<noscript>This page needs JavaScript. The list of spools is in <a href="https://github.com/Paururo/filaments/blob/main/data/filaments.csv">data/filaments.csv</a>.</noscript>
+
 </body>
 </html>

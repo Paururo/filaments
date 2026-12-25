@@ -1,7 +1,8 @@
-"""Apply one change (add, update or remove) to data/filaments.csv.
+"""Apply the changes of one issue (add, update or remove spools) to data/filaments.csv.
 
-The change is the JSON block in the body of an issue, passed in the ISSUE_BODY
+The changes are the JSON block in the body of the issue, passed in the ISSUE_BODY
 environment variable. The page writes that JSON; see .github/workflows/inventory.yml.
+All the changes of an issue are applied, or none.
 """
 import csv
 import datetime
@@ -23,29 +24,34 @@ class ChangeError(ValueError):
 
 
 def parse(body):
+    """Return the list of changes written in the body of an issue."""
     match = re.search(r"```json\s*(.*?)```", body or "", re.S)
     if not match:
         raise ChangeError("No JSON block found in the issue.")
     try:
-        change = json.loads(match.group(1))
+        data = json.loads(match.group(1))
     except json.JSONDecodeError as error:
         raise ChangeError(f"The JSON block is not valid: {error}") from None
-    if not isinstance(change, dict):
-        raise ChangeError("The JSON block must be an object.")
-    return change
+    changes = data.get("changes", [data]) if isinstance(data, dict) else None
+    if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
+        raise ChangeError("The JSON block must be a change, or a list of changes.")
+    if not changes:
+        raise ChangeError("There are no changes in the JSON block.")
+    return changes
 
 
 def grams(name, value):
     if value == "":
         return ""
-    if not re.fullmatch(r"\d{1,5}", value):
+    if not re.fullmatch(r"[0-9]{1,5}", value):
         raise ChangeError(f"{name} must be a whole number of grams, not {value!r}.")
     return str(int(value))
 
 
 def clean(spool):
     for field in EDITABLE:
-        spool[field] = " ".join(str(spool.get(field) or "").split())[:300]
+        value = spool.get(field)
+        spool[field] = " ".join(("" if value is None else str(value)).split())[:300]
     for field in ("brand", "material", "colour"):
         if not spool[field]:
             raise ChangeError(f"{field} is empty.")
@@ -64,6 +70,9 @@ def clean(spool):
 def apply(rows, change, today):
     """Return the new rows and one sentence saying what changed."""
     action = change.get("action")
+    given = change.get("spool") or {}
+    if not isinstance(given, dict):
+        raise ChangeError("spool must be an object.")
     if action == "add":
         try:
             count = int(change.get("count", 1))
@@ -71,7 +80,7 @@ def apply(rows, change, today):
             raise ChangeError("count must be a number.") from None
         if not 1 <= count <= 20:
             raise ChangeError("count must be between 1 and 20.")
-        spool = clean({f: (change.get("spool") or {}).get(f, "") for f in FIELDS})
+        spool = clean({f: given.get(f, "") for f in FIELDS})
         last = max((int(row["id"][1:]) for row in rows), default=0)
         new = [{**spool, "id": f"F{last + i + 1:03d}", "added": today} for i in range(count)]
         names = ", ".join(row["id"] for row in new)
@@ -84,9 +93,25 @@ def apply(rows, change, today):
         raise ChangeError(f"There is no spool {change.get('id')!r}.")
     if action == "remove":
         return rows[:index] + rows[index + 1:], f"Removed {rows[index]['id']}: {describe(rows[index])}."
-    edits = {k: v for k, v in (change.get("spool") or {}).items() if k in EDITABLE}
+    edits = {k: v for k, v in given.items() if k in EDITABLE}
     spool = clean({**rows[index], **edits})
     return rows[:index] + [spool] + rows[index + 1:], f"Updated {spool['id']}: {describe(spool)}."
+
+
+def apply_all(rows, changes, today):
+    """Apply the changes in order. Return the new rows and the message for the commit."""
+    messages = []
+    for number, change in enumerate(changes, 1):
+        try:
+            rows, message = apply(rows, change, today)
+        except ChangeError as error:
+            if len(changes) == 1:
+                raise
+            raise ChangeError(f"Change {number} of {len(changes)}: {error}") from None
+        messages.append(message)
+    if len(messages) == 1:
+        return rows, messages[0]
+    return rows, f"Save {len(messages)} changes\n\n" + "\n".join(messages)
 
 
 def describe(spool):
@@ -97,8 +122,8 @@ def main():
     with CSV.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     try:
-        rows, message = apply(rows, parse(os.environ.get("ISSUE_BODY")),
-                              datetime.date.today().isoformat())
+        rows, message = apply_all(rows, parse(os.environ.get("ISSUE_BODY")),
+                                  datetime.date.today().isoformat())
     except ChangeError as error:
         print(error)
         return 2

@@ -1,0 +1,489 @@
+// The spools: the plastic reel and the wound thread, with the look of each material.
+// One unit is 10 cm, so a spool is 2 units across.
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Bag } from './bag.js';
+import { finish, hexes, share } from './data.js';
+import { canvasTexture, flakes, grainNormals, kraft, noise, TURNS, windingColours, windingNormals } from './textures.js';
+
+export const RADIUS = 1, WIDTH = 0.67, HOLE = 0.275, CORE = 0.42, FULL = 0.925;
+const WALL = 0.045, COIL = WIDTH - WALL * 2 - 0.012;
+export const coilRadius = part => Math.sqrt(CORE ** 2 + part * (FULL ** 2 - CORE ** 2));
+const TAU = Math.PI * 2;
+const plain = geometry => {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry;
+  for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+  return g;
+};
+
+/* ---------- the reel ---------- */
+
+// A window in the side of the reel: a slice of a ring with round corners.
+function windowPath(middle, half, inner, outer, round) {
+  const at = (r, a) => [Math.cos(a) * r, Math.sin(a) * r], a0 = middle - half, a1 = middle + half;
+  const din = round / inner, dout = round / outer, p = new THREE.Path();
+  p.moveTo(...at(outer, a0 + dout));
+  p.absarc(0, 0, outer, a0 + dout, a1 - dout, false);
+  p.quadraticCurveTo(...at(outer, a1), ...at(outer - round, a1));
+  p.lineTo(...at(inner + round, a1));
+  p.quadraticCurveTo(...at(inner, a1), ...at(inner, a1 - din));
+  p.absarc(0, 0, inner, a1 - din, a0 + din, true);
+  p.quadraticCurveTo(...at(inner, a0), ...at(inner + round, a0));
+  p.lineTo(...at(outer - round, a0));
+  p.quadraticCurveTo(...at(outer, a0), ...at(outer, a0 + dout));
+  return p;
+}
+
+function sideGeometry(style, detail) {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, RADIUS - 0.012, 0, TAU, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, HOLE, 0, TAU, true);
+  shape.holes.push(hole);
+  if (style === 'paper') {
+    for (let k = 0; k < 2; k++) {
+      const p = new THREE.Path(), a = Math.PI / 2 + k * Math.PI;
+      p.absarc(Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0.05, 0, TAU, true);
+      shape.holes.push(p);
+    }
+  } else {
+    // five windows; the sixth sector stays solid, for the sticker
+    for (let k = 1; k < 6; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 3, 0.4, 0.5, 0.845, 0.07));
+  }
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : 36,
+  });
+  g.translate(0, 0, -(WALL - 0.02) / 2);
+  return plain(g);
+}
+
+function lathe(points, segments) {
+  return plain(new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), segments));
+}
+
+// Half a reel, or the whole of it, with its axis along x. The side at -x is the one people see.
+function reelGeometry(style, side, detail) {
+  const parts = [], seg = detail ? 96 : 48;
+  for (const s of side ? [side] : [-1, 1]) {
+    const face = sideGeometry(style, detail);
+    face.rotateY(s < 0 ? -Math.PI / 2 : Math.PI / 2);
+    face.translate(s * (WIDTH / 2 - WALL / 2), 0, 0);
+    parts.push(face);
+    if (style !== 'paper') { // a raised lip round the edge
+      const lip = lathe([[0.93, 0.03], [0.985, 0.034], [1.0, 0.02], [1.0, -0.02], [0.985, -0.034], [0.93, -0.03]].reverse(), seg);
+      lip.rotateZ(Math.PI / 2);
+      lip.translate(s * (WIDTH / 2 - WALL / 2), 0, 0);
+      parts.push(lip);
+    }
+  }
+  const [from, to] = side ? (side < 0 ? [-WIDTH / 2, -0.01] : [0.01, WIDTH / 2]) : [-WIDTH / 2, WIDTH / 2];
+  const hub = lathe([[HOLE, from], [HOLE + 0.055, from], [HOLE + 0.055, to], [HOLE, to], [HOLE, from]].reverse(), seg);
+  const drum = lathe([[HOLE + 0.05, from + (side > 0 ? 0 : WALL)], [CORE - 0.012, from + (side > 0 ? 0 : WALL)], [CORE - 0.012, to - (side < 0 ? 0 : WALL)], [HOLE + 0.05, to - (side < 0 ? 0 : WALL)]].reverse(), seg);
+  for (const g of [hub, drum]) { g.rotateZ(Math.PI / 2); parts.push(g); }
+  if (detail && style !== 'paper') { // ribs between the hub and the drum
+    for (let k = 0; k < 6; k++) {
+      const rib = plain(new THREE.BoxGeometry(to - from - WALL, 0.1, 0.022));
+      rib.translate((from + to) / 2, 0.37, 0);
+      rib.rotateX(k * Math.PI / 3 + Math.PI / 6);
+      parts.push(rib);
+    }
+  }
+  return mergeGeometries(parts);
+}
+
+/* ---------- the thread ---------- */
+
+// Unit coil: radius 1, axis along x. It is scaled to the amount that is left.
+function coilGeometry() {
+  const around = new THREE.CylinderGeometry(1, 1, COIL, 64, 1, true);
+  around.rotateZ(Math.PI / 2);
+  const parts = [plain(around)];
+  for (const s of [-1, 1]) {
+    const face = new THREE.RingGeometry(0.3, 1, 64, 1), p = face.attributes.position, uv = face.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const row = Math.floor(i / 65), k = i % 65; // by index, so the last segment does not wrap backwards
+      uv.setXY(i, k / 64, row);
+    }
+    face.rotateY(s * Math.PI / 2);
+    face.translate(s * COIL / 2, 0, 0);
+    parts.push(plain(face));
+  }
+  return mergeGeometries(parts);
+}
+
+// The thread itself, turn by turn, for the spool that is looked at from close by.
+// Two layers: a full one, and on top of it a last one that stops half way.
+export function threadGeometry(radius, seed = 0.62) {
+  const pitch = COIL / TURNS, thick = pitch / 2 * 0.98, round = 7;
+  const position = [], normal = [], uv = [], index = [];
+  const tube = (point, count, vOf) => {
+    const start = position.length / 3;
+    const p = new THREE.Vector3(), q = new THREE.Vector3(), t = new THREE.Vector3(), out = new THREE.Vector3(), side = new THREE.Vector3();
+    for (let i = 0; i <= count; i++) {
+      point(i / count, p); point(Math.min(1, i / count + 1e-4), q); point(Math.max(0, i / count - 1e-4), t);
+      t.subVectors(q, t).normalize();
+      out.set(0, p.y, p.z).normalize();
+      side.crossVectors(t, out).normalize();
+      out.crossVectors(side, t).normalize();
+      for (let k = 0; k <= round; k++) {
+        const a = k / round * TAU, c = Math.cos(a), s = Math.sin(a);
+        const nx = side.x * c + out.x * s, ny = side.y * c + out.y * s, nz = side.z * c + out.z * s;
+        position.push(p.x + nx * thick, p.y + ny * thick, p.z + nz * thick);
+        normal.push(nx, ny, nz);
+        uv.push(k / round, vOf(i / count));
+      }
+    }
+    for (let i = 0; i < count; i++) for (let k = 0; k < round; k++) {
+      const a = start + i * (round + 1) + k, b = a + round + 1;
+      index.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  };
+  const layer = (r, turns, direction) => (f, v) => {
+    const total = f * turns, whole = Math.floor(total), part = total - whole;
+    const across = whole + THREE.MathUtils.smoothstep(part, 0.58, 0.72); // steps over once per lap
+    const a = total * TAU;
+    return v.set(direction * (-COIL / 2 + pitch * (across + 0.5)), Math.cos(a) * r, Math.sin(a) * r);
+  };
+  const per = 72, last = Math.max(3, Math.round(TURNS * seed));
+  tube(layer(radius - thick - pitch * 0.86, TURNS - 1, 1), (TURNS - 1) * per, f => f);
+  const top = layer(radius - thick, last, 1), end = new THREE.Vector3();
+  tube(top, last * per, f => f * last / TURNS);
+  // the loose end goes out to a hole in the side of the reel
+  top(1, end);
+  const lead = new THREE.CatmullRomCurve3([end.clone(), ...[0.1, 0.22, 0.36].map((d, i) => {
+    const a = d * 1.7, r = radius - thick + [0.004, 0.02, 0.05][i];
+    return new THREE.Vector3(THREE.MathUtils.lerp(end.x, COIL / 2 + 0.02, (d / 0.36) ** 1.6), Math.cos(a) * r, Math.sin(a) * r);
+  })]);
+  tube((f, v) => lead.getPoint(f, v), 40, () => last / TURNS);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  return g;
+}
+
+const linear = hex => new THREE.Color(hex).toArray(); // three keeps colours in linear RGB
+const lerp3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+// A colour along a list of them, going round and back to the first.
+export function along(list, t) {
+  const n = list.length, x = ((t % 1) + 1) % 1 * n, i = Math.floor(x);
+  return lerp3(list[i], list[(i + 1) % n], THREE.MathUtils.smoothstep(x - i, 0.1, 0.9));
+}
+
+/* ---------- materials ---------- */
+
+const shared = new Map();
+const once = (key, make) => shared.get(key) ?? shared.set(key, make()).get(key);
+
+const LOOKS = {
+  plain: { roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.35 },
+  matte: { roughness: 0.92 },
+  silk: { roughness: 0.27, metalness: 0.35, clearcoat: 0.7, clearcoatRoughness: 0.2, sheen: 0.4, sheenRoughness: 0.4 },
+  metal: { roughness: 0.36, metalness: 0.62, clearcoat: 0.3, clearcoatRoughness: 0.3 },
+  sparkle: { roughness: 1, metalness: 1, clearcoat: 0.6, clearcoatRoughness: 0.12 },
+  marble: { roughness: 0.75 },
+  wood: { roughness: 0.95 },
+  glow: { roughness: 0.6 },
+  clear: { roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.06, emissiveIntensity: 0.16 },
+  carbon: { roughness: 0.82, clearcoat: 0.12, clearcoatRoughness: 0.7 },
+  foam: { roughness: 1 },
+  soft: { roughness: 0.68, clearcoat: 0.1, clearcoatRoughness: 0.6 },
+  gloss: { roughness: 0.24, clearcoat: 0.6, clearcoatRoughness: 0.18 },
+};
+
+const grey = () => once('grey', () => windingColours(() => [1, 1, 1]));
+function speckled(kind) {
+  return once(kind, () => {
+    if (kind === 'marble') {
+      const veins = noise(26, 300, 51), dots = noise(120, 900, 52);
+      return windingColours((u, v) => { const k = veins(u * 26, v * 300) > 0.76 || dots(u * 120, v * 900) > 0.93 ? 0.16 : 1; return [k, k, k]; }, 256);
+    }
+    if (kind === 'wood') {
+      const bands = noise(18, 260, 53);
+      return windingColours((u, v) => { const k = 0.62 + 0.5 * bands(u * 18, v * 260); return [k, k * 0.96, k * 0.9]; }, 256);
+    }
+    const dust = noise(200, 900, 54); // carbon: short bright fibres
+    return windingColours((u, v) => { const k = dust(u * 200, v * 900) > 0.86 ? 2.1 : 0.9; return [k, k, k]; }, 256);
+  });
+}
+
+// How a spool with several colours changes: 'split' has them side by side in the
+// thread, 'gradient' along it.
+export function blendOf(spool, bambu) {
+  if (hexes(spool).length < 2) return null;
+  return bambu?.colours.find(c => c.code === spool.code && c.material === spool.material)?.blend
+    ?? (/silk/i.test(spool.material) && hexes(spool).length === 2 ? 'split' : 'gradient');
+}
+
+// `solid` is for printed pieces and for the thread modelled turn by turn, which
+// need no picture of the turns.
+export function plasticMaterial(spool, { bambu, solid = false, layers = false } = {}) {
+  const look = finish(spool.material, spool.colour), list = hexes(spool).map(linear), blend = blendOf(spool, bambu);
+  const material = new THREE.MeshPhysicalMaterial({ ...LOOKS[look] });
+  material.userData.look = look;
+  let map = null;
+  if (!solid) {
+    map = ['marble', 'wood', 'carbon'].includes(look) ? speckled(look) : grey();
+    if (blend === 'split') map = windingColours((u, v, across) => (across > 0 ? list[0] : list[1]), 8);
+    if (blend === 'gradient') map = windingColours((u, v, across, turn) => along(list, (turn + u) / TURNS), 64);
+    material.normalMap = windingNormals();
+    material.normalScale.set(0.9, 0.9);
+  } else if (look === 'matte' || look === 'wood' || look === 'foam') {
+    material.normalMap = once('grain', () => grainNormals());
+    material.normalScale.set(0.25, 0.25);
+  }
+  material.map = map;
+  if (blend && !solid) material.color.setScalar(1);
+  else if (blend) material.color.setScalar(1);
+  else material.color.setRGB(...list[0]);
+  if (map) material.color.multiplyScalar(1 / (map.userData.mean ?? 0.86));
+  if (look === 'sparkle') {
+    const f = once('flakes', () => flakes());
+    material.roughnessMap = material.metalnessMap = f.rough;
+    material.clearcoatNormalMap = f.normal;
+    for (const t of [f.rough, f.normal]) t.repeat.set(6, 3);
+  }
+  if (look === 'silk') material.sheenColor.setRGB(...lerp3(list[0], [1, 1, 1], 0.5));
+  if (look === 'clear') material.emissive.setRGB(...lerp3(list[0], [1, 1, 1], 0.25));
+  if (look === 'glow') { material.emissive.setRGB(...list[0]); material.emissiveIntensity = 0; }
+  if (Math.max(...list[0]) < 0.004) material.color.setRGB(0.012, 0.012, 0.013); // pure black hides the shape
+  if (layers) layerLines(material, blend ? list : null);
+  return material;
+}
+
+// Printed plastic: fine lines at every layer, and for a spool with several colours,
+// the colour that changes with the height.
+function layerLines(material, list) {
+  if (list) material.color.setScalar(1);
+  material.onBeforeCompile = shader => {
+    shader.uniforms.tones = { value: Array.from({ length: 6 }, (_, i) => new THREE.Vector3(...(list ?? [[1, 1, 1]])[i % (list?.length ?? 1)])) };
+    shader.uniforms.toneCount = { value: list ? Math.min(6, list.length) : 0 };
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float layerY; varying vec3 layerUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nlayerY = position.y; layerUp = normalize(normalMatrix * vec3(0., 1., 0.));');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float layerY; varying vec3 layerUp; uniform vec3 tones[6]; uniform int toneCount;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (toneCount > 0) { float n = float(toneCount), x = mod(layerY / 1.9 * n, n); int i = int(x), j = (i + 1) % toneCount; diffuseColor.rgb *= mix(tones[i], tones[j], smoothstep(.1, .9, fract(x))); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        float turnOfLayer = layerY * 6.2832 / .022;
+        normal = normalize(normal + layerUp * cos(turnOfLayer) * .3 * (1. - smoothstep(.8, 2.6, fwidth(turnOfLayer))));`);
+  };
+  material.customProgramCacheKey = () => 'layers';
+}
+
+// For the thread that is modelled turn by turn: v goes along it and u round it.
+function threadMaterial(spool, bambu) {
+  const material = plasticMaterial(spool, { bambu, solid: true }), list = hexes(spool), blend = blendOf(spool, bambu);
+  if (!blend) return material;
+  material.color.setScalar(1);
+  material.map = canvasTexture(16, 512, (ctx, w, h) => {
+    if (blend === 'split') { ctx.fillStyle = list[1]; ctx.fillRect(0, 0, w, h); ctx.fillStyle = list[0]; ctx.fillRect(0, 0, w / 2, h); return; }
+    const rgb = list.map(linear), c = new THREE.Color();
+    for (let y = 0; y < h; y++) { ctx.fillStyle = `#${c.setRGB(...along(rgb, 1 - y / h)).getHexString()}`; ctx.fillRect(0, y, w, 1); }
+  });
+  return material;
+}
+
+/* ---------- reel styles and sticker ---------- */
+
+export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : 'black');
+
+function reelMaterial(style) {
+  return once(`reel ${style}`, () => {
+    if (style === 'smoke') return new THREE.MeshPhysicalMaterial({ color: '#9AA5A8', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true, opacity: 0.32 });
+    if (style === 'paper') return new THREE.MeshStandardMaterial({ map: once('kraft', () => kraft()), roughness: 0.95 });
+    return new THREE.MeshPhysicalMaterial({ color: '#202326', roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.4 });
+  });
+}
+
+export function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+// Writes text as large as it fits.
+export function fitText(ctx, text, x, y, width, size, weight = 600, family = 'Bricolage Grotesque') {
+  do { ctx.font = `${weight} ${size}px "${family}", system-ui, sans-serif`; } while (ctx.measureText(text).width > width && --size > 6);
+  ctx.fillText(text, x, y);
+  return size;
+}
+
+function stickerTexture(spool) {
+  return canvasTexture(256, 120, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#FBFAF5';
+    roundRect(ctx, 2, 2, w - 4, h - 4, 18); ctx.fill();
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'right'; // the next spool hides the left side
+    ctx.fillStyle = '#17201D';
+    fitText(ctx, spool.id, w - 18, 66, 160, 62, 700);
+    ctx.fillStyle = '#4C5753';
+    fitText(ctx, spool.material, w - 18, 100, 216, 25, 500);
+    hexes(spool).forEach((hex, i, all) => {
+      ctx.fillStyle = hex;
+      ctx.beginPath(); ctx.moveTo(42, 42); ctx.arc(42, 42, 22, i / all.length * TAU - 1, (i + 1) / all.length * TAU - 1); ctx.fill();
+    });
+    ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(42, 42, 22, 0, TAU); ctx.stroke();
+  });
+}
+
+// Cardboard reels hide the thread, so they carry a printed ring of its colour.
+function ringTexture(spool) {
+  return canvasTexture(512, 512, (ctx, w) => {
+    const list = hexes(spool), c = w / 2, g = ctx.createLinearGradient(60, 60, 452, 452);
+    list.forEach((hex, i) => g.addColorStop(list.length === 1 ? 0 : i / (list.length - 1), hex));
+    ctx.clearRect(0, 0, w, w);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(c, c, 226, 0, TAU); ctx.arc(c, c, 176, 0, TAU, true); ctx.fill();
+    ctx.strokeStyle = 'rgba(60,40,20,.55)'; ctx.lineWidth = 2;
+    for (const r of [166, 104]) { ctx.beginPath(); ctx.arc(c, c, r, 0, TAU); ctx.stroke(); }
+    ctx.fillStyle = '#3B2A1A'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '700 34px "Bricolage Grotesque", system-ui, sans-serif';
+    const text = `${spool.brand}  ${spool.material}`.toUpperCase().slice(0, 26), wide = [...text].map(ch => ctx.measureText(ch).width + 3);
+    let a = -wide.reduce((x, y) => x + y, 0) / 2 / 136;
+    [...text].forEach((ch, i) => {
+      ctx.save(); ctx.translate(c, c); ctx.rotate(a + wide[i] / 2 / 136); ctx.fillText(ch, 0, -136); ctx.restore();
+      a += wide[i] / 136;
+    });
+  });
+}
+
+const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry(w, h));
+
+/* ---------- a spool on the shelf ---------- */
+
+export class Spool3D {
+  constructor(spool, bambu) {
+    this.bambu = bambu;
+    this.group = new THREE.Group();   // stands on y = 0, turned as the shelf wants
+    this.wheel = new THREE.Group();   // turns round its own axis
+    this.wheel.position.y = RADIUS;
+    this.group.add(this.wheel);
+    this.side = new THREE.Group();    // what goes with the near side of the reel
+    this.reel = new THREE.Mesh();
+    this.coil = new THREE.Mesh(once('coil', coilGeometry));
+    this.sticker = new THREE.Mesh(planeFor(0.62, 0.29));
+    this.sticker.position.set(-WIDTH / 2 - 0.004, -0.675, 0);
+    this.sticker.rotation.y = -Math.PI / 2;
+    for (const m of [this.reel, this.coil]) { m.castShadow = true; m.receiveShadow = true; }
+    this.coil.renderOrder = 1; this.reel.renderOrder = 2; this.sticker.renderOrder = 3;
+    this.side.add(this.sticker);
+    this.wheel.add(this.coil, this.reel, this.side);
+    // what the pointer touches
+    this.proxy = new THREE.Mesh(once('touch', () => new THREE.CylinderGeometry(RADIUS, RADIUS, WIDTH, 20).rotateZ(Math.PI / 2).translate(0, RADIUS, 0)));
+    this.proxy.visible = false;
+    this.group.add(this.proxy);
+    this.set(spool);
+  }
+
+  set(spool) {
+    const before = this.spool;
+    this.spool = spool;
+    const changed = names => !before || names.some(n => before[n] !== spool[n]);
+    if (changed(['brand'])) {
+      const style = this.style = reelStyle(spool.brand);
+      this.reel.geometry = once(`reel ${style} whole`, () => reelGeometry(style, 0, false));
+      this.reel.material = reelMaterial(style);
+    }
+    if (changed(['material', 'colour', 'hex', 'code'])) {
+      this.coil.material?.dispose?.();
+      this.coil.material = plasticMaterial(spool, { bambu: this.bambu });
+      this.coil.material.emissiveIntensity = this.coil.material.userData.look === 'glow' ? this.dusk ?? 0 : this.coil.material.emissiveIntensity;
+    }
+    if (changed(['brand', 'material', 'hex'])) {
+      this.print?.material.map.dispose(); this.print?.material.dispose(); this.print?.removeFromParent();
+      this.print = null;
+      if (this.style === 'paper') {
+        this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ringTexture(spool), roughness: 0.9, transparent: true }));
+        this.print.position.x = -WIDTH / 2 - 0.003;
+        this.print.rotation.y = -Math.PI / 2;
+        this.print.receiveShadow = true;
+        this.print.renderOrder = 2;
+        this.side.add(this.print);
+      }
+    }
+    if (changed(['id', 'material', 'hex'])) {
+      this.sticker.material?.map?.dispose();
+      this.sticker.material = new THREE.MeshStandardMaterial({ map: stickerTexture(spool), roughness: 0.7, transparent: true });
+    }
+    if (changed(['status'])) {
+      const sealed = spool.status === 'sealed';
+      if (this.bag && !sealed) { this.oldBag?.dispose(); this.oldBag = this.bag; this.bag = null; } // whoever draws the scene takes it off
+      if (!this.bag && sealed) { this.bag = new Bag(); this.bag.setDetail(Boolean(this.near)); this.wheel.add(this.bag.mesh); }
+    }
+    this.setShare(share(spool));
+    if (this.near) { this.setDetail(false); this.setDetail(true); }
+  }
+
+  setShare(part) {
+    this.part = part;
+    const r = coilRadius(part);
+    this.coil.scale.set(1, r, r);
+    this.coil.visible = part > 0;
+  }
+
+  // Filament that glows in the dark.
+  setDusk(level) {
+    this.dusk = level * 0.45;
+    for (const m of [this.coil, this.thread]) if (m?.material.userData.look === 'glow') m.material.emissiveIntensity = this.dusk;
+  }
+
+  // The fine model, for the spool that is looked at from close by.
+  setDetail(on) {
+    this.near = on;
+    this.reel.visible = !on;
+    this.bag?.setDetail(on);
+    if (!on) {
+      if (this.fine) {
+        this.thread.geometry.dispose(); this.thread.material.map?.dispose(); this.thread.material.dispose();
+        this.fine.removeFromParent();
+        this.fine = this.thread = null;
+        this.openUp(0);
+        this.coil.scale.x = 1;
+        this.setShare(this.part);
+      }
+      return;
+    }
+    this.fine = new THREE.Group();
+    this.halves = [-1, 1].map(s => {
+      const m = new THREE.Mesh(once(`reel ${this.style} ${s}`, () => reelGeometry(this.style, s, true)), reelMaterial(this.style));
+      m.castShadow = m.receiveShadow = true;
+      m.renderOrder = 2;
+      return m;
+    });
+    const r = coilRadius(this.part), full = this.part > 0.02;
+    this.thread = new THREE.Mesh(full ? threadGeometry(r, 0.35 + (this.part * 7.3 % 1) * 0.5) : new THREE.BufferGeometry(), threadMaterial(this.spool, this.bambu));
+    this.thread.castShadow = this.thread.receiveShadow = true;
+    this.thread.material.emissiveIntensity = this.thread.material.userData.look === 'glow' ? this.dusk ?? 0 : this.thread.material.emissiveIntensity;
+    const core = new THREE.Mesh(once('core', () => {
+      const g = lathe([[CORE - 0.01, -COIL / 2 - 0.004], [CORE + 0.012, -COIL / 2 - 0.004], [CORE + 0.012, COIL / 2 + 0.004], [CORE - 0.01, COIL / 2 + 0.004], [CORE - 0.01, -COIL / 2 - 0.004]].reverse(), 72);
+      g.rotateZ(Math.PI / 2);
+      return g;
+    }), reelMaterial('paper'));
+    core.castShadow = core.receiveShadow = true;
+    this.fine.add(...this.halves, this.thread, core);
+    this.wheel.add(this.fine);
+    if (full) this.coil.scale.set(0.985, r - 0.026, r - 0.026); // shows between the turns and at the sides
+  }
+
+  // Takes the two sides of the reel apart, from 0 to 1.
+  openUp(t) {
+    this.openness = t;
+    this.bag?.slip(Math.min(1, t / 0.6));
+    const gap = (this.bag ? THREE.MathUtils.smoothstep(t, 0.5, 1) : t) * 0.98; // the bag goes first
+    this.side.position.x = -gap;
+    if (this.halves) { this.halves[0].position.x = -gap; this.halves[1].position.x = gap; }
+  }
+
+  dispose() {
+    this.bag?.dispose();
+    this.oldBag?.dispose();
+    this.setDetail(false);
+    this.group.removeFromParent();
+    this.coil.material.dispose();
+    this.sticker.material.map.dispose();
+    this.sticker.material.dispose();
+    this.print?.material.map.dispose();
+    this.print?.material.dispose();
+  }
+}
+
+export { COIL, reelGeometry, reelMaterial, stickerTexture };
