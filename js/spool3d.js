@@ -17,8 +17,8 @@ export function shapeOf(size, most = {}) {
   return { radius, hole, core, width, full: Math.max(core, radius - 0.075), coil: width - WALL * 2 - 0.012, key: [radius, hole, width, core].map(v => v.toFixed(4)).join(' ') };
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
-export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand)] });
-const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.41, spokes: 0.47 }; // the reels whose thread starts further out
+export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool)] });
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.41, spokes: 0.47, stripes: 0.555, trio: 0.43, cubes: 0.44 }; // the reels whose thread starts further out
 const SPOKES = { seven: 4, five: 4, spokes: 6 }; // the reels with a wide gap round the hub, and how many ribs cross it
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
@@ -76,6 +76,11 @@ function spikes({ radius, core }) {
   g.computeVertexNormals();
   return g;
 }
+
+// Thin rings between the hole and the drum.
+const rings = ({ hole, core }) => mergeGeometries([0.12, 0.34, 0.56, 0.78, 1].map(part => ring(THREE.MathUtils.lerp(hole + 0.02, core - 0.03, part))));
+// A ring at each edge of the pattern.
+const edges = ({ radius, hole }) => mergeGeometries([ring(hole + 0.035), ring(radius * 0.9)]);
 
 // Ribs that stand out of a side: rings, and straight bars that go outwards.
 const HIGH = 0.02;
@@ -171,6 +176,32 @@ function sideGeometry(style, detail, { radius, hole, core }) {
       shape.holes.push(p);
     }
     for (const degrees of [-8, 8, 172, 188]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.03, radius * 0.9 - 0.012, radius * 0.9 + 0.012, 0.01));
+  } else if (style === 'stripes') { // a window to see how much is left, and holes to hold the end
+    const from = core + 0.012, to = Math.max(from + 0.1, radius * 0.95), y = 0.045, half = 0.08, round = 0.035, p = new THREE.Path();
+    p.moveTo(-from - round, y + half); p.lineTo(-to + round, y + half); p.quadraticCurveTo(-to, y + half, -to, y + half - round);
+    p.lineTo(-to, y - half + round); p.quadraticCurveTo(-to, y - half, -to + round, y - half);
+    p.lineTo(-from - round, y - half); p.quadraticCurveTo(-from, y - half, -from, y - half + round);
+    p.lineTo(-from, y + half - round); p.quadraticCurveTo(-from, y + half, -from - round, y + half);
+    shape.holes.push(p);
+    for (const degrees of [29, 51, 118, 141, 211, 231, 309, 329]) {
+      const hole = new THREE.Path(), a = degrees * Math.PI / 180;
+      hole.absarc(Math.cos(a) * radius * 0.92, Math.sin(a) * radius * 0.92, 0.022, 0, TAU, true);
+      shape.holes.push(hole);
+    }
+  } else if (style === 'trio') { // three windows, rows of small holes between them, and slots at the edge to hold the end
+    const step = 0.066, reach = Math.floor(radius / step), corners = detail ? 10 : 5, dot = 0.0165, to = radius * 0.87, turn = Math.PI / 10;
+    if (to > core + 0.15) for (const degrees of [92, 212, 332]) {
+      shape.holes.push(windowPath(degrees * Math.PI / 180, 0.24, core - 0.015, to, 0.045));
+      for (const side of [-1, 1]) shape.holes.push(windowPath(degrees * Math.PI / 180 + side * 0.165, 0.042, radius * 0.94 - 0.018, radius * 0.94 + 0.018, 0.016));
+    }
+    for (let i = -reach; i <= reach; i++) for (let k = -reach; k <= reach; k++) {
+      const x = (i * Math.cos(turn) - k * Math.sin(turn)) * step, y = (i * Math.sin(turn) + k * Math.cos(turn)) * step, far = Math.hypot(x, y);
+      const off = Math.abs(((Math.atan2(y, x) * 180 / Math.PI - 92 + 420) % 120) - 60) * Math.PI / 180; // from the middle of the nearest window
+      if (far < core + 0.03 || far > radius - 0.09 || (off - 0.24) * far < 0.045 || (y < 0 && Math.abs(x) < 0.36)) continue;
+      shape.holes.push(new THREE.Path(Array.from({ length: corners }, (_, n) => new THREE.Vector2(x + Math.cos(-n / corners * TAU) * dot, y + Math.sin(-n / corners * TAU) * dot))));
+    }
+  } else if (style === 'cubes') { // closed, but for two slots at the edge to hold the end
+    for (const degrees of [75, 106]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.07, radius * 0.935 - 0.022, radius * 0.935 + 0.012, 0.016));
   } else if (style === 'solid') { // a slot to see the thread, and holes to hold its end
     const half = 0.04, from = core + half, to = radius * 0.89 - half;
     if (to > from) shape.holes.push(slotPath(0, from, to, half));
@@ -213,8 +244,8 @@ function sideGeometry(style, detail, { radius, hole, core }) {
     depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : style === 'seven' ? 20 : 36,
   });
   g.translate(0, 0, -(WALL - 0.02) / 2);
-  const relief = { spikes, rays, glass: ladder, five: panels, spokes: flats }[style];
-  return relief ? mergeGeometries([plain(g), relief({ radius, core })]) : plain(g);
+  const relief = { spikes, rays, glass: ladder, five: panels, spokes: flats, trio: rings, cubes: edges }[style];
+  return relief ? mergeGeometries([plain(g), relief({ radius, hole, core })]) : plain(g);
 }
 
 function lathe(points, segments) {
@@ -229,7 +260,7 @@ function reelGeometry(style, side, detail, size = USUAL) {
     face.rotateY(s < 0 ? -Math.PI / 2 : Math.PI / 2);
     face.translate(s * (width / 2 - WALL / 2), 0, 0);
     parts.push(face);
-    if (!PRINTED.includes(style)) { // a raised lip round the edge
+    if (!FLAT.includes(style)) { // a raised lip round the edge
       const lip = lathe([[0.07, 0.03], [0.015, 0.034], [0, 0.02], [0, -0.02], [0.015, -0.034], [0.07, -0.03]].map(([r, y]) => [radius - r, y]).reverse(), seg);
       lip.rotateZ(Math.PI / 2);
       lip.translate(s * (width / 2 - WALL / 2), 0, 0);
@@ -248,7 +279,7 @@ function reelGeometry(style, side, detail, size = USUAL) {
       rib.rotateX(k / SPOKES[style] * TAU + Math.PI / SPOKES[style]);
       parts.push(rib);
     }
-  } else if (detail && !open && !PRINTED.includes(style) && core - hole > 0.08) { // ribs between the hub and the drum
+  } else if (detail && !open && !FLAT.includes(style) && core - hole > 0.08) { // ribs between the hub and the drum
     for (let k = 0; k < 6; k++) {
       const rib = plain(new THREE.BoxGeometry(to - from - WALL, core - hole - 0.045, 0.022));
       rib.translate((from + to) / 2, (core + hole) / 2 + 0.0225, 0);
@@ -471,14 +502,16 @@ function threadMaterial(spool, bambu, turns) {
 
 /* ---------- reel styles and sticker ---------- */
 
-const CARDBOARD = ['paper', 'card', 'burst', 'four'], PRINTED = [...CARDBOARD, 'dots'];
-export const reelStyle = brand => (/bambu/i.test(brand) ? 'dots' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : 'black');
+const CARDBOARD = ['paper', 'card', 'burst', 'four', 'stripes'], FLAT = [...CARDBOARD, 'dots', 'trio', 'cubes'], PRINTED = FLAT.filter(style => style !== 'trio');
+// By the brand. Smartfil has two, so the notes of a spool say "Cardboard reel" if it is that one.
+export const reelStyle = ({ brand, notes }) => (/smartfil|smart materials/i.test(brand) && /\bcardboard reel\b/i.test(notes) ? 'stripes' : /bambu/i.test(brand) ? 'dots' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : /geeetech/i.test(brand) ? 'cubes' : /sunlu/i.test(brand) ? 'trio' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
     if (CARDBOARD.includes(style)) return new THREE.MeshStandardMaterial({ map: once('kraft', () => kraft()), roughness: 0.95 });
     if (style === 'glass') return new THREE.MeshPhysicalMaterial({ color: '#E3ECEA', roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.13 });
     if (style === 'dots') return new THREE.MeshPhysicalMaterial({ color: '#B4BAB9', roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.5 });
+    if (style === 'trio') return new THREE.MeshPhysicalMaterial({ color: '#3A4362', roughness: 0.45, clearcoat: 0.25, clearcoatRoughness: 0.4 });
     if (style === 'spikes') return new THREE.MeshStandardMaterial({ color: '#76736A', roughness: 0.62 }); // recycled, grey
     return new THREE.MeshPhysicalMaterial({ color: '#202326', roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.4 });
   });
@@ -648,13 +681,56 @@ function pillTexture(spool, shape) {
   });
 }
 
+// Or pale stripes at the bottom, a label, and how much is left over the window.
+function stripeTexture(spool, shape) {
+  return canvasTexture(1024, 1024, (ctx, w) => {
+    const c = w / 2, unit = w / 1.86 / shape.radius, pale = 'rgba(236,222,216,.72)', ink = '#2A2420', font = '"Bricolage Grotesque", system-ui, sans-serif';
+    ctx.clearRect(0, 0, w, w);
+    ctx.save(); ctx.beginPath(); ctx.arc(c, c, 0.925 * shape.radius * unit, 0, TAU); ctx.clip();
+    ctx.fillStyle = pale;
+    for (let k = -5; k <= 5; k++) ctx.fillRect(c + (k * 0.213 - 0.054) * unit, c + 0.49 * unit, 0.108 * unit, unit);
+    ctx.restore();
+    for (const degrees of [211, 231, 309, 329]) { // not over the holes
+      const a = degrees * Math.PI / 180; ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath(); ctx.arc(c + Math.cos(a) * 0.92 * shape.radius * unit, c - Math.sin(a) * 0.92 * shape.radius * unit, 0.032 * unit, 0, TAU); ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = pale; ctx.textBaseline = 'middle';
+    for (const part of [0, 0.25, 0.5, 0.75, 1]) {
+      const x = c - Math.min(coilRadius(part, shape), 0.913 * shape.radius) * unit, y = c - 0.155 * unit;
+      ctx.beginPath(); ctx.moveTo(x - 9, y - 16); ctx.lineTo(x + 9, y - 16); ctx.lineTo(x, y); ctx.fill();
+      ctx.save(); ctx.translate(x, y - 26); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'left'; ctx.font = `600 24px ${font}`; ctx.fillText(`${part * 100}%`, 0, 0); ctx.restore();
+    }
+    const x = c - 0.2 * unit, y = c - 0.78 * unit, wide = 0.6 * unit, high = 0.44 * unit;
+    ctx.fillStyle = 'rgba(150,108,62,.22)'; roundRect(ctx, x, y, wide, high, 12); ctx.fill();
+    ctx.fillStyle = ink; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    fitText(ctx, spool.material, x + 24, y + 58, wide - 48, 52, 800);
+    fitText(ctx, spool.colour.toUpperCase(), x + 24, y + 98, wide - 48, 28, 700);
+    ctx.font = `600 24px ${font}`; ctx.fillText(`1.75 mm, ${spool.total_g} g`, x + 24, y + 132);
+    const random = rng(21); for (let k = 0, at = x + 26; at < x + wide - 60; k++) { const thick = 2 + Math.floor(random() * 3) * 2; if (k % 2 === 0) ctx.fillRect(at, y + 156, thick, high - 176); at += thick; }
+  });
+}
+
+// Or cubes in three greys, as if they stood on each other.
+function cubeTexture(spool, shape) {
+  return canvasTexture(1024, 1024, (ctx, w) => {
+    const c = w / 2, unit = w / 1.86 / shape.radius, side = 0.066 * unit, wide = side * Math.sqrt(3) / 2, greys = ['rgba(255,255,255,.1)', 'rgba(255,255,255,.035)', 'rgba(0,0,0,.2)'];
+    ctx.clearRect(0, 0, w, w);
+    ctx.beginPath(); ctx.arc(c, c, (0.9 * shape.radius - 0.012) * unit, 0, TAU); ctx.arc(c, c, (shape.hole + 0.05) * unit, 0, TAU, true); ctx.clip();
+    for (let row = -14; row <= 14; row++) for (let k = -14; k <= 14; k++) {
+      const x = c + (k + (row & 1) / 2) * wide * 2, y = c + row * side * 1.5;
+      [[[0, 0], [-wide, -side / 2], [0, -side], [wide, -side / 2]], [[0, 0], [wide, -side / 2], [wide, side / 2], [0, side]], [[0, 0], [0, side], [-wide, side / 2], [-wide, -side / 2]]].forEach((face, i) => {
+        ctx.fillStyle = greys[i]; ctx.beginPath(); face.forEach(([dx, dy], n) => (n ? ctx.lineTo(x + dx, y + dy) : ctx.moveTo(x + dx, y + dy))); ctx.fill();
+      });
+    }
+  });
+}
+
 const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry(w, h));
 
 /* ---------- a spool on the shelf ---------- */
 
 export class Spool3D {
   constructor(spool, bambu) {
-    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand), shape: shelfShape(spool) });
+    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool), shape: shelfShape(spool) });
     if (this.style === 'dots') this.part *= Math.min(1, spool.total_g / 1000); // a small amount on a reel for 1 kg
     const { shape } = this, { radius, core, width } = shape;
     this.group = new THREE.Group();   // stands on y = 0, turned as the shelf wants
@@ -675,7 +751,7 @@ export class Spool3D {
     this.coil.renderOrder = 1; this.reel.renderOrder = 2; this.sticker.renderOrder = 3;
     this.side.add(this.sticker);
     if (PRINTED.includes(this.style)) {
-      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ({ card: labelTexture, burst: scaleTexture, four: sectorTexture, dots: pillTexture }[this.style] ?? ringTexture)(spool, shape), roughness: 0.9, transparent: true }));
+      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ({ card: labelTexture, burst: scaleTexture, four: sectorTexture, dots: pillTexture, stripes: stripeTexture, cubes: cubeTexture }[this.style] ?? ringTexture)(spool, shape), roughness: 0.9, transparent: true }));
       this.print.position.x = -width / 2 - 0.003;
       this.print.scale.setScalar(radius);
       this.print.rotation.y = -Math.PI / 2;

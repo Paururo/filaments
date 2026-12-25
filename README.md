@@ -62,7 +62,7 @@ F002,Polymaker,PLA Matte,Lavender,,#9A8FBF,1000,,200,55,65.6,sealed,,2026-01-22,
 | `status` | `sealed`, `open` or `empty` |
 | `location` | `X1C slot 1` to `4` or `A1 slot 1` to `4` for the printers, or any other text |
 | `added` | Date the spool was added |
-| `notes` | Free text |
+| `notes` | Free text. For Smartfil, write "Cardboard reel" if it is on that one, and the page draws it |
 
 For Bambu Lab filaments the name or the code is enough: the rest comes from their
 catalogue. Other brands need the `hex`.
