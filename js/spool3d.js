@@ -18,7 +18,7 @@ export function shapeOf(size, most = {}) {
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
 export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand)] });
-const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5 }; // the reels whose thread starts further out
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54 }; // the reels whose thread starts further out
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
 const TAU = Math.PI * 2;
@@ -76,6 +76,36 @@ function spikes({ radius, core }) {
   return g;
 }
 
+// Ribs that stand out of a side: rings, and straight bars that go outwards.
+const HIGH = 0.02;
+function rib(a, from, to, thick) {
+  return plain(new THREE.BoxGeometry(to - from, thick, HIGH)).translate((from + to) / 2, 0, WALL / 2 + HIGH / 2 - 0.002).rotateZ(a);
+}
+function ring(r) {
+  const low = WALL / 2 - 0.002;
+  return lathe([[r - 0.006, low], [r + 0.006, low], [r + 0.006, low + HIGH], [r - 0.006, low + HIGH], [r - 0.006, low]], 72).rotateX(Math.PI / 2);
+}
+
+// Two rings round the drum and thin ribs from them, one in three as far as the edge. There are none under the sticker.
+function rays({ radius, core }) {
+  const parts = [ring(core + 0.05), ring(core + 0.085)], count = 48, end = radius - 0.075;
+  const bar = (a, from, to) => { if (to - from > 0.01) parts.push(rib(a, from, to, 0.016)); };
+  for (let k = 0; k < count; k++) {
+    const a = k / count * TAU - Math.PI / 2, off = Math.min(k, count - k) / count * TAU, whole = k % 3 === 0;
+    bar(a, core + 0.05, core + 0.085);
+    if (off > 0.38 && k !== 12) bar(a, core + 0.085, whole ? end : Math.min(end, core + (k % 3 === 1 ? 0.27 : 0.31)));
+  }
+  return mergeGeometries(parts);
+}
+
+// A ring with short bars, like a ladder, and four long ribs.
+function ladder({ radius, core }) {
+  const parts = [ring(core), ring(Math.min(core + 0.14, radius - 0.1))], end = radius - 0.075;
+  for (let k = 0; k < 24; k++) if (Math.min(k, 24 - k) > 2) parts.push(rib(k / 24 * TAU - Math.PI / 2, core, Math.min(core + 0.14, radius - 0.1), 0.014));
+  for (let k = 0; k < 4; k++) parts.push(rib(k * Math.PI / 2 + Math.PI / 4, core, end, 0.024));
+  return mergeGeometries(parts);
+}
+
 function sideGeometry(style, detail, { radius, hole, core }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, radius - 0.012, 0, TAU, false);
@@ -102,6 +132,11 @@ function sideGeometry(style, detail, { radius, hole, core }) {
     for (const degrees of [79, 101, 259, 281]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.045, radius - 0.105, radius - 0.08, 0.01));
   } else if (style === 'spikes') { // closed, but for two openings between the hub and the drum
     for (const [degrees, half] of [[195, 0.68], [-22, 0.56]]) shape.holes.push(windowPath(degrees * Math.PI / 180, half, hole + 0.02, core - 0.03, 0.02));
+  } else if (style === 'glass') { // closed, but for six openings between the hub and the drum
+    if (core - hole > 0.16) for (let k = 0; k < 6; k++) shape.holes.push(windowPath(k * Math.PI / 3 + Math.PI / 2, 0.42, hole + 0.05, core - 0.04, 0.03));
+    for (const degrees of [-9, 9, 171, 189]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.014, radius - 0.105, radius - 0.08, 0.008));
+  } else if (style === 'rays') { // closed, but for a short slot to see the thread
+    if (radius > core + 0.3) shape.holes.push(slotPath(0, core + 0.12, core + 0.2, 0.022));
   } else if (style === 'mesh') { // small holes all over, short slots round the drum, and a long one to see how much is left
     const step = 0.072, dot = 0.0235, corners = detail ? 12 : 6, reach = Math.ceil(radius / step);
     const bands = [[hole + 0.035, core - 0.02, -15, 215], [core + 0.12, radius - 0.075, 44, 236]].map(([from, to, a0, a1]) => [from + dot, to - dot, a0, a1]);
@@ -121,7 +156,8 @@ function sideGeometry(style, detail, { radius, hole, core }) {
     depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : style === 'seven' ? 20 : 36,
   });
   g.translate(0, 0, -(WALL - 0.02) / 2);
-  return style === 'spikes' ? mergeGeometries([plain(g), spikes({ radius, core })]) : plain(g);
+  const relief = { spikes, rays, glass: ladder }[style];
+  return relief ? mergeGeometries([plain(g), relief({ radius, core })]) : plain(g);
 }
 
 function lathe(points, segments) {
@@ -143,7 +179,7 @@ function reelGeometry(style, side, detail, size = USUAL) {
       parts.push(lip);
     }
   }
-  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = style === 'seven' || style === 'spikes', tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
+  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = ['seven', 'spikes', 'glass'].includes(style), tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
   const start = open ? core - 0.03 : hole + tube - 0.005, wall = open ? 0 : WALL; // `open`: a gap between the hub and the drum
   const hub = lathe([[hole, from], [hole + tube, from], [hole + tube, to], [hole, to], [hole, from]].reverse(), seg);
   const drum = lathe([[start, from + (side > 0 ? 0 : wall)], [core - 0.012, from + (side > 0 ? 0 : wall)], [core - 0.012, to - (side < 0 ? 0 : wall)], [start, to - (side < 0 ? 0 : wall)]].reverse(), seg);
@@ -174,7 +210,10 @@ function reelGeometry(style, side, detail, size = USUAL) {
 function coilGeometry({ core, radius = 1, width = COIL, layers = TURNS }) {
   const around = new THREE.CylinderGeometry(radius, radius, width, 64, 1, true);
   around.rotateZ(Math.PI / 2);
-  const parts = [plain(around)];
+  // the wall of its hole, which is seen through a clear reel
+  const wall = plain(new THREE.CylinderGeometry(core, core, width, 48, 1, true).rotateZ(Math.PI / 2).scale(1, 1, -1)), n = wall.attributes.normal;
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
+  const parts = [plain(around), wall];
   for (const s of [-1, 1]) {
     const face = new THREE.RingGeometry(core, radius, 64, 1), p = face.attributes.position, uv = face.attributes.uv;
     for (let i = 0; i < p.count; i++) {
@@ -375,12 +414,13 @@ function threadMaterial(spool, bambu, turns) {
 
 /* ---------- reel styles and sticker ---------- */
 
-export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : 'black');
+export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
     if (style === 'smoke') return new THREE.MeshPhysicalMaterial({ color: '#9AA5A8', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true, opacity: 0.32 });
     if (style === 'paper') return new THREE.MeshStandardMaterial({ map: once('kraft', () => kraft()), roughness: 0.95 });
+    if (style === 'glass') return new THREE.MeshPhysicalMaterial({ color: '#E3ECEA', roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.13 });
     if (style === 'spikes') return new THREE.MeshStandardMaterial({ color: '#76736A', roughness: 0.62 }); // recycled, grey
     return new THREE.MeshPhysicalMaterial({ color: '#202326', roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.4 });
   });
@@ -454,7 +494,7 @@ export class Spool3D {
     this.wind();
     this.sticker = new THREE.Mesh(planeFor(0.62, 0.29), new THREE.MeshStandardMaterial({ map: stickerTexture(spool), roughness: 0.7, transparent: true }));
     const low = core + 0.08, high = radius - 0.155; // between the drum and the edge
-    this.sticker.position.set(-width / 2 - 0.004, -(low + high) / 2, 0);
+    this.sticker.position.set(-width / 2 - (this.style === 'glass' ? HIGH + 0.002 : 0.004), -(low + high) / 2, 0); // on top of the ribs
     this.sticker.scale.setScalar(THREE.MathUtils.clamp((high - low) / 0.345, 0.2, 1));
     this.sticker.rotation.y = -Math.PI / 2;
     for (const m of [this.reel, this.coil]) { m.castShadow = true; m.receiveShadow = true; }
@@ -522,6 +562,7 @@ export class Spool3D {
       return g;
     }), reelMaterial('paper'));
     core.castShadow = core.receiveShadow = true;
+    core.visible = this.style !== 'glass'; // cardboard, that a clear reel does not have
     this.fine.add(...this.halves, this.thread, core);
     this.wheel.add(this.fine);
     if (full) this.coil.scale.set(0.985, r - 0.026, r - 0.026); // shows between the turns and at the sides
