@@ -18,7 +18,7 @@ export function shapeOf(size, most = {}) {
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
 export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand, spool.material)] });
-const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.45, spokes: 0.47 }; // the reels whose thread starts further out
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.41, spokes: 0.47 }; // the reels whose thread starts further out
 const SPOKES = { seven: 4, five: 4, spokes: 6 }; // the reels with a wide gap round the hub, and how many ribs cross it
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
@@ -157,7 +157,7 @@ function sideGeometry(style, detail, { radius, hole, core }) {
   } else if (style === 'dots') { // small holes in rows, but for where the label and the sticker are
     const step = 0.068, reach = Math.floor(radius / step), corners = detail ? 12 : 6;
     for (let i = -reach; i <= reach; i++) for (let k = -reach; k <= reach; k++) {
-      const x = i * step, y = k * step, r = Math.hypot(x, y), rim = Math.min(r - core - 0.02, radius - 0.07 - r);
+      const x = i * step, y = k * step, r = Math.hypot(x, y), rim = Math.min(r - core - 0.06, radius - 0.07 - r);
       if (rim < 0 || (x < 0 && Math.abs(y) < 0.15) || (y < 0 && Math.abs(x) < 0.36)) continue;
       const dot = rim < 0.045 ? 0.0125 : 0.019;
       shape.holes.push(new THREE.Path(Array.from({ length: corners }, (_, n) => new THREE.Vector2(x + Math.cos(-n / corners * TAU) * dot, y + Math.sin(-n / corners * TAU) * dot))));
@@ -472,7 +472,7 @@ function threadMaterial(spool, bambu, turns) {
 /* ---------- reel styles and sticker ---------- */
 
 const CARDBOARD = ['paper', 'card', 'burst', 'four'], PRINTED = [...CARDBOARD, 'dots'];
-export const reelStyle = (brand, material = '') => (/bambu/i.test(brand) ? (/^support/i.test(material) ? 'dots' : 'smoke') : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : 'black');
+export const reelStyle = (brand, material = '') => (/bambu/i.test(brand) ? (/^(support|pla-cf)/i.test(material) ? 'dots' : 'smoke') : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
@@ -634,7 +634,7 @@ function sectorTexture(spool, shape) {
 function pillTexture(spool, shape) {
   return canvasTexture(1024, 1024, (ctx, w) => {
     const c = w / 2, unit = w / 1.86 / shape.radius, font = '"Bricolage Grotesque", system-ui, sans-serif', ink = '#23282A';
-    const left = c - 0.915 * shape.radius * unit, right = c - (shape.core + 0.015) * unit, half = 0.115 * unit;
+    const left = c - 0.915 * shape.radius * unit, right = c - (shape.core + 0.055) * unit, half = 0.115 * unit;
     ctx.clearRect(0, 0, w, w);
     ctx.fillStyle = '#F7F8F7'; roundRect(ctx, left, c - half, right - left, half * 2, half); ctx.fill();
     ctx.strokeStyle = 'rgba(40,50,50,.35)'; ctx.lineWidth = 2; ctx.stroke();
