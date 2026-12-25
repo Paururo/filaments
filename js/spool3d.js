@@ -5,7 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Bag } from './bag.js';
 import { finish, hexes, share, SIZES } from './data.js';
-import { canvasTexture, flakes, grainNormals, kraft, noise, TURNS, windingColours, windingNormals } from './textures.js';
+import { canvasTexture, flakes, grainNormals, kraft, noise, TURNS, windingColours, windingNormals, rng } from './textures.js';
 
 const WALL = 0.045; // how thick each side is
 // The shape of a spool from its measures in millimetres, with the usual one for those that are
@@ -125,12 +125,21 @@ function sideGeometry(style, detail, { radius, hole, core }) {
       p.absarc(Math.cos(a) * 0.62 * radius, Math.sin(a) * 0.62 * radius, 0.05, 0, TAU, true);
       shape.holes.push(p);
     }
-  } else if (style === 'card') { // a wide slot to see the thread, and holes to hold its end
-    const half = 0.073, from = core + 0.045 + half, to = Math.min(radius * 0.752, radius - 0.12) - half;
-    if (to > from) shape.holes.push(slotPath(0, from, to, half));
-    for (const degrees of [78, 102, 258, 282]) {
+  } else if (style === 'card' || style === 'burst') { // wide slots to see the thread, and holes to hold its end
+    const one = style === 'card', half = one ? 0.073 : 0.06, from = core + 0.045 + half, to = Math.min(radius * (one ? 0.752 : 0.869), radius - 0.12) - half;
+    if (to > from) for (const degrees of one ? [0] : [30, 150]) shape.holes.push(slotPath(degrees * Math.PI / 180, from, to, half)); // where the third one goes is the sticker
+    for (const degrees of one ? [78, 102, 258, 282] : [80, 100, 200, 220, 320, 340]) {
       const p = new THREE.Path(), a = degrees * Math.PI / 180;
       p.absarc(Math.cos(a) * radius * 0.9, Math.sin(a) * radius * 0.9, 0.032, 0, TAU, true);
+      shape.holes.push(p);
+    }
+  } else if (style === 'four') { // four windows, holes to hold the end, and a small one by the hub
+    const from = core + 0.1, to = Math.min(radius * 0.83, radius - 0.14), round = Math.min(0.05, (to - from) / 3);
+    if (round > 0.03) for (const degrees of [25, 155, 205, 335]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.2, from, to, round));
+    if (core - hole > 0.13) shape.holes.push(windowPath(Math.PI / 2, 0.17, hole + 0.045, core - 0.03, 0.035));
+    for (const degrees of [77, 103, 167, 193, 257, 283, 347, 373]) {
+      const p = new THREE.Path(), a = degrees * Math.PI / 180;
+      p.absarc(Math.cos(a) * radius * 0.905, Math.sin(a) * radius * 0.905, 0.028, 0, TAU, true);
       shape.holes.push(p);
     }
   } else if (style === 'solid') { // a slot to see the thread, and holes to hold its end
@@ -433,8 +442,8 @@ function threadMaterial(spool, bambu, turns) {
 
 /* ---------- reel styles and sticker ---------- */
 
-const CARDBOARD = ['paper', 'card'];
-export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : 'black');
+const CARDBOARD = ['paper', 'card', 'burst', 'four'];
+export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
@@ -515,6 +524,82 @@ function labelTexture(spool) {
   });
 }
 
+// Or pale lines that go outwards, and a scale by the slot: the edge of the thread points at the grams that are left.
+function scaleTexture(spool, shape) {
+  return canvasTexture(1024, 1024, (ctx, w) => {
+    const c = w / 2, unit = w / 1.86 / shape.radius, random = rng(7), ink = '#2B2622', font = '"Bricolage Grotesque", system-ui, sans-serif';
+    ctx.clearRect(0, 0, w, w);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 110; i++) {
+      const a = random() * TAU, from = (shape.hole + 0.05 + random() ** 2 * 0.4) * unit, to = Math.min(from + (0.2 + random() * 0.5) * unit, 0.93 * shape.radius * unit);
+      ctx.strokeStyle = `rgba(255,236,212,${0.25 + random() * 0.3})`; ctx.lineWidth = 1.5 + random() * 2.5;
+      ctx.beginPath(); ctx.moveTo(c + Math.cos(a) * from, c + Math.sin(a) * from); ctx.lineTo(c + Math.cos(a) * to, c + Math.sin(a) * to); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'destination-out'; ctx.lineWidth = 0.135 * unit; ctx.strokeStyle = '#000'; // no lines over the slots
+    for (const s of [-1, 1]) {
+      const x = s * Math.cos(Math.PI / 6) * unit, y = -Math.sin(Math.PI / 6) * unit;
+      ctx.beginPath(); ctx.moveTo(c + x * (shape.core + 0.1), c + y * (shape.core + 0.1)); ctx.lineTo(c + x * 0.82 * shape.radius, c + y * 0.82 * shape.radius); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitText(ctx, spool.brand, c, c - 382, 330, 82, 700);
+    ctx.save(); ctx.translate(c, c - 290); ctx.transform(1, 0, -0.2, 1, 0, 0);
+    fitText(ctx, spool.material.toUpperCase(), 0, 0, 380, 72, 800);
+    ctx.restore();
+    // the scale, along the left slot
+    ctx.save(); ctx.translate(c, c); ctx.rotate(Math.PI / 6);
+    ctx.strokeStyle = ink; ctx.lineWidth = 2.5; ctx.lineCap = 'butt';
+    const at = part => -coilRadius(part, shape) * unit, y = 0.1 * unit;
+    ctx.beginPath(); ctx.moveTo(at(0.97), y); ctx.lineTo(at(0.04), y); ctx.stroke();
+    for (let k = 2; k <= 18; k++) {
+      const long = k % 4 === 2;
+      ctx.beginPath(); ctx.moveTo(at(k / 20), y); ctx.lineTo(at(k / 20), y + (long ? 24 : 11)); ctx.stroke();
+      if (long) { ctx.font = `600 15.5px ${font}`; ctx.fillText(`${Math.round(spool.total_g * k / 20)}g`, at(k / 20), y + 35); }
+    }
+    ctx.restore();
+    // what it is
+    ctx.textAlign = 'left';
+    roundRect(ctx, 66, c + 22, 210, 38, 7); ctx.fill();
+    ctx.fillStyle = '#D9B88C'; fitText(ctx, '3D Printer Filament', 78, c + 42, 188, 23, 700);
+    ctx.fillStyle = ink; ctx.font = `600 25px ${font}`;
+    ctx.fillText(`Weight: ${spool.total_g / 1000} kg`, 84, c + 86); ctx.fillText('1.75 mm', 96, c + 120);
+  });
+}
+
+// Or a purple label at the top, with a scale at its edge.
+function sectorTexture(spool, shape) {
+  return canvasTexture(1024, 1024, (ctx, w) => {
+    const unit = w / 1.86 / shape.radius, inner = (shape.core + 0.085) * unit, outer = 0.87 * shape.radius * unit, half = 50 * Math.PI / 180, orange = '#FF9A4D';
+    ctx.clearRect(0, 0, w, w);
+    ctx.translate(w / 2, w / 2); ctx.rotate(-Math.PI / 2); // x goes up
+    ctx.save();
+    ctx.beginPath(); ctx.arc(0, 0, outer, -half, half); ctx.arc(0, 0, inner, half, -half, true); ctx.closePath();
+    ctx.fillStyle = '#7C60B4'; ctx.fill(); ctx.clip();
+    ctx.lineWidth = 9;
+    for (let k = -14; k < 15; k++) { // the tread of a tyre
+      ctx.strokeStyle = k % 2 ? 'rgba(255,255,255,.07)' : 'rgba(40,15,90,.12)';
+      ctx.beginPath(); ctx.moveTo(inner * 0.6, k * 40); ctx.lineTo((inner + outer) / 2, k * 40 + 34); ctx.lineTo(outer, k * 40); ctx.stroke();
+    }
+    ctx.restore();
+    // the edge of the thread points at the grams that are left
+    ctx.save(); ctx.rotate(half);
+    ctx.strokeStyle = ctx.fillStyle = orange; ctx.lineWidth = 3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 17px "Bricolage Grotesque", system-ui, sans-serif';
+    for (let k = 4; k <= 16; k++) {
+      const x = coilRadius(k / 20, shape) * unit, long = k % 4 === 0;
+      if (x < inner + 6 || x > outer - 6) continue;
+      ctx.beginPath(); ctx.moveTo(x, -3); ctx.lineTo(x, long ? -26 : -14); ctx.stroke();
+      if (long) { ctx.save(); ctx.translate(x, -46); ctx.rotate(Math.PI / 2 - half); ctx.fillText(`${Math.round(spool.total_g * k / 20)}g`, 0, 0); ctx.restore(); }
+    }
+    ctx.restore();
+    ctx.rotate(Math.PI / 2);
+    const high = outer - inner, y = f => -(inner + f * high);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitText(ctx, spool.brand.toUpperCase(), 0, y(0.72), 270, 58, 600);
+    ctx.fillStyle = orange; ctx.fillRect(-132, y(0.5) - 3, 264, 6);
+    ctx.fillStyle = '#fff'; fitText(ctx, spool.material, 0, y(0.26), 230, 54, 800);
+  });
+}
+
 const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry(w, h));
 
 /* ---------- a spool on the shelf ---------- */
@@ -541,7 +626,7 @@ export class Spool3D {
     this.coil.renderOrder = 1; this.reel.renderOrder = 2; this.sticker.renderOrder = 3;
     this.side.add(this.sticker);
     if (CARDBOARD.includes(this.style)) {
-      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: this.style === 'card' ? labelTexture(spool) : ringTexture(spool, shape), roughness: 0.9, transparent: true }));
+      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ({ card: labelTexture, burst: scaleTexture, four: sectorTexture }[this.style] ?? ringTexture)(spool, shape), roughness: 0.9, transparent: true }));
       this.print.position.x = -width / 2 - 0.003;
       this.print.scale.setScalar(radius);
       this.print.rotation.y = -Math.PI / 2;
