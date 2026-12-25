@@ -18,7 +18,8 @@ export function shapeOf(size, most = {}) {
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
 export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand, spool.material)] });
-const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.45 }; // the reels whose thread starts further out
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.45, spokes: 0.47 }; // the reels whose thread starts further out
+const SPOKES = { seven: 4, five: 4, spokes: 6 }; // the reels with a wide gap round the hub, and how many ribs cross it
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
 const TAU = Math.PI * 2;
@@ -113,11 +114,22 @@ function panels({ radius, core }) {
   return mergeGeometries(parts);
 }
 
+// A line near the edge, with a straight part at each side, where the end of the thread is held.
+function flats({ radius }) {
+  const r = radius * 0.9, low = WALL / 2 - 0.002, half = 0.31, parts = [];
+  const line = [[r - 0.007, low], [r + 0.007, low], [r + 0.007, low + HIGH], [r - 0.007, low + HIGH], [r - 0.007, low]].map(([x, y]) => new THREE.Vector2(x, y));
+  for (const middle of [0, Math.PI]) {
+    parts.push(plain(new THREE.LatheGeometry(line, 48, middle + Math.PI / 2 + half, Math.PI - half * 2)).rotateX(Math.PI / 2));
+    parts.push(plain(new THREE.BoxGeometry(0.014, Math.sin(half) * r * 2, HIGH)).translate(Math.cos(half) * r, 0, low + HIGH / 2).rotateZ(middle));
+  }
+  return mergeGeometries(parts);
+}
+
 function sideGeometry(style, detail, { radius, hole, core }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, radius - 0.012, 0, TAU, false);
   const middle = new THREE.Path();
-  middle.absarc(0, 0, ['seven', 'five'].includes(style) ? core - 0.03 : hole, 0, TAU, true);
+  middle.absarc(0, 0, SPOKES[style] ? core - 0.03 : hole, 0, TAU, true);
   shape.holes.push(middle);
   if (style === 'paper') {
     for (let k = 0; k < 2; k++) {
@@ -150,6 +162,15 @@ function sideGeometry(style, detail, { radius, hole, core }) {
       const dot = rim < 0.045 ? 0.0125 : 0.019;
       shape.holes.push(new THREE.Path(Array.from({ length: corners }, (_, n) => new THREE.Vector2(x + Math.cos(-n / corners * TAU) * dot, y + Math.sin(-n / corners * TAU) * dot))));
     }
+  } else if (style === 'spokes') { // two slots to see the thread, two rows of small holes between them, and small ones at the edge to hold the end
+    const half = 0.042, from = core + 0.09 + half, to = radius * 0.86 - half;
+    if (to > from) for (const degrees of [42, 218]) shape.holes.push(slotPath(degrees * Math.PI / 180, from, to, half));
+    if (to > from) for (const middle of [101, 186, 6]) for (let k = 0; k < 11; k++) { // there are none under the sticker
+      const p = new THREE.Path(), a = (middle + (k - 5) * 4.6) * Math.PI / 180, far = THREE.MathUtils.lerp(core, radius, k % 2 ? 0.22 : 0.39);
+      p.absarc(Math.cos(a) * far, Math.sin(a) * far, 0.016, 0, TAU, true);
+      shape.holes.push(p);
+    }
+    for (const degrees of [-8, 8, 172, 188]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.03, radius * 0.9 - 0.012, radius * 0.9 + 0.012, 0.01));
   } else if (style === 'solid') { // a slot to see the thread, and holes to hold its end
     const half = 0.04, from = core + half, to = radius * 0.89 - half;
     if (to > from) shape.holes.push(slotPath(0, from, to, half));
@@ -192,7 +213,7 @@ function sideGeometry(style, detail, { radius, hole, core }) {
     depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : style === 'seven' ? 20 : 36,
   });
   g.translate(0, 0, -(WALL - 0.02) / 2);
-  const relief = { spikes, rays, glass: ladder, five: panels }[style];
+  const relief = { spikes, rays, glass: ladder, five: panels, spokes: flats }[style];
   return relief ? mergeGeometries([plain(g), relief({ radius, core })]) : plain(g);
 }
 
@@ -215,16 +236,16 @@ function reelGeometry(style, side, detail, size = USUAL) {
       parts.push(lip);
     }
   }
-  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = ['seven', 'five', 'spikes', 'glass'].includes(style), tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
+  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = Boolean(SPOKES[style]) || ['spikes', 'glass'].includes(style), tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
   const start = open ? core - 0.03 : hole + tube - 0.005, wall = open ? 0 : WALL; // `open`: a gap between the hub and the drum
   const hub = lathe([[hole, from], [hole + tube, from], [hole + tube, to], [hole, to], [hole, from]].reverse(), seg);
   const drum = lathe([[start, from + (side > 0 ? 0 : wall)], [core - 0.012, from + (side > 0 ? 0 : wall)], [core - 0.012, to - (side < 0 ? 0 : wall)], [start, to - (side < 0 ? 0 : wall)]].reverse(), seg);
   for (const g of [hub, drum]) { g.rotateZ(Math.PI / 2); parts.push(g); }
-  if (['seven', 'five'].includes(style) && start > hole + tube) {
-    for (let k = 0; k < 4; k++) {
+  if (SPOKES[style] && start > hole + tube) {
+    for (let k = 0; k < SPOKES[style]; k++) {
       const rib = plain(new THREE.BoxGeometry(to - from - (side ? 0.012 : 0.024), start - hole - tube + 0.012, 0.016));
       rib.translate((from + to) / 2 + side * -0.006, (start + hole + tube) / 2, 0);
-      rib.rotateX(k * Math.PI / 2 + Math.PI / 4);
+      rib.rotateX(k / SPOKES[style] * TAU + Math.PI / SPOKES[style]);
       parts.push(rib);
     }
   } else if (detail && !open && !PRINTED.includes(style) && core - hole > 0.08) { // ribs between the hub and the drum
@@ -451,7 +472,7 @@ function threadMaterial(spool, bambu, turns) {
 /* ---------- reel styles and sticker ---------- */
 
 const CARDBOARD = ['paper', 'card', 'burst', 'four'], PRINTED = [...CARDBOARD, 'dots'];
-export const reelStyle = (brand, material = '') => (/bambu/i.test(brand) ? (/^support/i.test(material) ? 'dots' : 'smoke') : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : 'black');
+export const reelStyle = (brand, material = '') => (/bambu/i.test(brand) ? (/^support/i.test(material) ? 'dots' : 'smoke') : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
