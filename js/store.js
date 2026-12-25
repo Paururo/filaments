@@ -23,12 +23,14 @@ export const memory = {
   },
 };
 
-// The API has the latest version at once. The copy served with the page can be some
-// minutes behind, and is used when the API is not available.
-async function read(source) {
-  const reply = source === 'api'
-    ? await fetch(`${API}/contents/data/filaments.csv`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' })
-    : await fetch('data/filaments.csv', { cache: 'no-cache' });
+// The API has the latest version at once, but it only answers 60 times an hour to all the
+// computers of a house. The copy served with the page is about a minute behind.
+async function read() {
+  let reply;
+  if (online) {
+    reply = await fetch(`${API}/contents/data/filaments.csv`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' }).catch(() => null);
+  }
+  if (!reply?.ok) reply = await fetch('data/filaments.csv', { cache: 'no-cache' });
   if (!reply.ok) throw new Error(`filaments.csv: ${reply.status}`);
   return parseCSV(await reply.text());
 }
@@ -86,9 +88,7 @@ export class Store extends EventTarget {
   }
 
   async load({ demo = false } = {}) {
-    let rows;
-    try { rows = await read(online ? 'api' : 'copy'); } catch { rows = await read('copy'); }
-    this.saved = rows;
+    const rows = this.saved = await read();
     this.settle(rows);
     this.work();
     if (demo || !this.list.length) {
@@ -217,12 +217,12 @@ export class Store extends EventTarget {
   async watch() {
     const mine = this.watching = {}, waits = [6, 6, 7, 8, 10, 12, 15, 20, 30, 40, 60];
     this.late = false;
-    for (const [i, seconds] of waits.entries()) {
+    for (const seconds of waits) {
       await new Promise(done => setTimeout(done, seconds * 1000));
       if (document.hidden) await new Promise(done => document.addEventListener('visibilitychange', done, { once: true }));
       if (this.watching !== mine || !this.sent) return;
       let rows;
-      try { rows = await read(online && i < 9 ? 'api' : 'copy'); } catch { continue; }
+      try { rows = await read(); } catch { continue; }
       if (this.watching !== mine || !this.sent) return;
       if (this.settle(rows)) {
         this.saved = rows;

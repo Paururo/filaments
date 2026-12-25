@@ -91,6 +91,34 @@ test('a change to a spool that is no longer in the file is forgotten', async () 
   assert.deepEqual([later.pending, later.list.map(s => s.id)], [[], ['F001']]);
 });
 
+test('the copy of the page is used when the API has no answers left', async t => {
+  const { fetch, location, setTimeout } = globalThis, asked = [];
+  t.after(() => Object.assign(globalThis, { fetch, location, setTimeout }));
+  globalThis.location = { hostname: 'paururo.github.io' };
+  globalThis.document = { hidden: false };
+  const online = await import('../js/store.js?online');
+  let api = '', copy = TWO;
+  globalThis.fetch = async address => {
+    asked.push(address.includes('api.github.com') ? 'api' : 'copy');
+    if (asked.at(-1) === 'api') return new Response(api || '{}', { status: api ? 200 : 403 });
+    return new Response(copy);
+  };
+  const store = new online.Store();
+  await store.load();
+  assert.deepEqual([asked.splice(0), store.list.length], [['api', 'copy'], 2]);
+
+  store.remove('F002');
+  const saved = new Promise(done => store.addEventListener('saved', done));
+  globalThis.setTimeout = done => { if (asked.length === 4) copy = TWO.split('\n').slice(0, 2).join('\n'); return setImmediate(done); };
+  store.send(store.issue());
+  await saved;
+  assert.deepEqual([asked.splice(0), store.sent, store.list.length], [['api', 'copy', 'api', 'copy', 'api', 'copy'], null, 1]);
+
+  api = TWO;
+  await store.load();
+  assert.deepEqual([asked, store.list.length], [['api'], 2], 'with answers left, only the API');
+});
+
 test('an address is never too long for GitHub', async () => {
   const store = await fresh();
   for (let i = 0; i < 90; i++) store.add({ ...ORANGE, colour: `Colour number ${i}`, notes: 'x'.repeat(40) });
