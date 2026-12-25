@@ -17,7 +17,7 @@ export function shapeOf(size, most = {}) {
   return { radius, hole, core, width, full: Math.max(core, radius - 0.075), coil: width - WALL * 2 - 0.012, key: [radius, hole, width, core].map(v => v.toFixed(4)).join(' ') };
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
-export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand, spool.material)] });
+export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand)] });
 const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.41, spokes: 0.47 }; // the reels whose thread starts further out
 const SPOKES = { seven: 4, five: 4, spokes: 6 }; // the reels with a wide gap round the hub, and how many ribs cross it
 const USUAL = shapeOf({}), COIL = USUAL.coil;
@@ -472,11 +472,10 @@ function threadMaterial(spool, bambu, turns) {
 /* ---------- reel styles and sticker ---------- */
 
 const CARDBOARD = ['paper', 'card', 'burst', 'four'], PRINTED = [...CARDBOARD, 'dots'];
-export const reelStyle = (brand, material = '') => (/bambu/i.test(brand) ? (/^(support|pla-cf)/i.test(material) ? 'dots' : 'smoke') : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : 'black');
+export const reelStyle = brand => (/bambu/i.test(brand) ? 'dots' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : /kingroon/i.test(brand) ? 'spokes' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
-    if (style === 'smoke') return new THREE.MeshPhysicalMaterial({ color: '#9AA5A8', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true, opacity: 0.32 });
     if (CARDBOARD.includes(style)) return new THREE.MeshStandardMaterial({ map: once('kraft', () => kraft()), roughness: 0.95 });
     if (style === 'glass') return new THREE.MeshPhysicalMaterial({ color: '#E3ECEA', roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.13 });
     if (style === 'dots') return new THREE.MeshPhysicalMaterial({ color: '#B4BAB9', roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.5 });
@@ -655,7 +654,7 @@ const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry
 
 export class Spool3D {
   constructor(spool, bambu) {
-    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand, spool.material), shape: shelfShape(spool) });
+    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand), shape: shelfShape(spool) });
     if (this.style === 'dots') this.part *= Math.min(1, spool.total_g / 1000); // a small amount on a reel for 1 kg
     const { shape } = this, { radius, core, width } = shape;
     this.group = new THREE.Group();   // stands on y = 0, turned as the shelf wants
