@@ -1,13 +1,11 @@
 // The page: it joins the list of spools, the 3D scene and the panels.
-import { filterSpools, hexes, hueName, isLow, left, loadedIn, loads, slotName, sortSpools, weighed } from './data.js';
-import { amount, asSpool, button, h, icon, iconButton, kilos } from './dom.js';
+import { filterSpools, hexes, hueName, isLow, left, loads, sortSpools, weighed } from './data.js';
+import { amount, h, icon, iconButton, kilos } from './dom.js';
 import { memory, Store } from './store.js';
 import { spoolCard } from './panels/card.js';
 import { filters, STATES } from './panels/filters.js';
-import { spoolForm } from './panels/form.js';
 import { colourMap } from './panels/map.js';
 import { numbers } from './panels/numbers.js';
-import { saving } from './panels/saving.js';
 import { stickers } from './panels/stickers.js';
 import { table } from './panels/table.js';
 import { tryout } from './panels/tryout.js';
@@ -18,7 +16,7 @@ const store = new Store(), small = matchMedia('(max-width: 819px)');
 const EMPTY = { text: '', material: '', status: '', grams: 0, hue: '', target: null };
 
 const app = {
-  store, world: null, bambu: null,
+  store, world: null,
   mode: 'shelf',   // shelf, map, try, numbers or stickers
   list: false,     // whether the shelf is shown as a table
   spool: null,     // the id of the spool that is open
@@ -58,11 +56,10 @@ function show({ first = false } = {}) {
   chips.replaceChildren(...active.map(([text, name]) => h('button', { type: 'button', class: 'chip-off', onclick: () => { app.clearFilters(name); app.open?.refresh?.(); } }, text, icon('close'))),
     ...(active.length && !list.length ? [h('span', { class: 'none' }, 'No spool matches.')] : active.length ? [h('span', { class: 'none' }, list.length === 1 ? '1 spool' : `${list.length} spools`)] : []));
   $('filter').classList.toggle('on', active.some(([, name]) => name !== 'text'));
-  summarise();
   measure();
   if (app.world) {
     if (app.mode === 'shelf' && !app.world.held) app.world.insets = insets();
-    app.world.setSpools(list, { total: all.length - seated, filtered: active.length > 0, first, all, front: find(app.spool) });
+    app.world.setSpools(list, { total: all.length - seated, filtered: active.length > 0, first, all });
   }
   if (app.list || !app.world) drawTable(list);
 }
@@ -80,11 +77,6 @@ function summarise() {
   if (sure.length) parts.push(`${kilos(sure.reduce((n, s) => n + left(s), 0))} left`);
   if (low) parts.push(`${low} running low`);
   $('summary').textContent = parts.join(', ');
-  const { pending, sent, late } = store, count = pending.length;
-  $('save').hidden = !count && !sent;
-  $('save').classList.toggle('main', !sent || late);
-  $('add').classList.toggle('main', $('save').hidden);
-  $('save').querySelector('span').textContent = sent && !late ? 'Saving on GitHub' : sent ? 'Not saved yet' : count === 1 ? 'Save 1 change' : `Save ${count} changes`;
   $('example').hidden = !store.example;
 }
 
@@ -153,12 +145,12 @@ app.go = (mode, options = {}) => {
 
 // Shows the table or the sheet of stickers over the scene.
 function cover() {
-  const on = app.mode === 'stickers' || (app.mode === 'shelf' && (app.list || !app.world));
+  const on = !app.world || app.mode === 'stickers' || (app.mode === 'shelf' && app.list);
   page.hidden = !on;
   document.body.classList.toggle('covered', on);
   $('list').setAttribute('aria-pressed', String(app.list));
   measure();
-  if (on && app.mode === 'shelf') drawTable();
+  if (on) drawTable();
 }
 
 /* ---------- one spool ---------- */
@@ -170,13 +162,13 @@ function address() {
   if (location.hash !== hash) history.replaceState(null, '', hash || location.pathname + location.search);
 }
 
-app.openSpool = (id, { again = false } = {}) => {
+app.openSpool = id => {
   const { world } = app;
-  if (!find(id) || (app.spool === id && !again && app.open?.id === id)) return;
+  if (!find(id) || app.spool === id) return;
   if (app.mode === 'try' || app.mode === 'stickers') app.go('shelf');
   if (!shown().some(s => s.id === id)) app.clearFilters(); // a filter was hiding it
   app.spool = id;
-  setPanel({ ...spoolCard(app, id), id });
+  setPanel(spoolCard(app, id));
   if (world) world.hold(id, insets());
   address();
   if (!page.hidden) drawTable();
@@ -197,40 +189,15 @@ app.step = way => {
   if (list.length > 1) app.openSpool(list[(at + way + list.length) % list.length].id);
 };
 
-app.edit = id => { setPanel(spoolForm(app, { id })); };
-
-app.add = (start = {}) => {
-  if (app.spool) { app.spool = null; address(); app.world?.release(); }
-  if (app.mode !== 'shelf') app.go('shelf');
-  setPanel(spoolForm(app, { start }));
-  settle();
-};
-
-// Moves a spool to another place. If it is a slot of a printer, the spool that was there goes back.
-app.moveTo = (id, place) => {
-  const edits = [], slot = loadedIn({ location: place }), there = slot && loads(store.list)[slot.printer][slot.slot - 1];
-  if (there && there.id !== id) edits.push([there.id, { location: '' }]);
-  edits.push([id, { location: place, ...(slot && find(id).status === 'sealed' && { status: 'open' }) }]);
-  app.changed(store.update(...edits), place ? `${id} is in: ${place}.` : `${id} is back on the shelf.`);
-};
-
-app.loadPrinter = (printer, ids) => {
-  const now = loads(store.list)[printer], edits = now.filter(s => s && !ids.includes(s.id)).map(s => [s.id, { location: '' }]);
-  ids.forEach((id, i) => edits.push([id, { location: slotName(printer, i + 1), ...(find(id).status === 'sealed' && { status: 'open' }) }]));
-  app.changed(store.update(...edits), `Written down: ${ids.join(', ')} are in the ${printer}.`);
-};
-
 /* ---------- small messages ---------- */
 
 let leaving = 0;
-app.toast = (text, action = null) => {
+app.toast = text => {
   clearTimeout(leaving);
-  toast.replaceChildren(h('span', {}, text), ...(action ? [button(action.label, { onclick: () => { toast.classList.remove('on'); action.run(); } })] : []));
+  toast.textContent = text;
   toast.classList.add('on');
-  leaving = setTimeout(() => toast.classList.remove('on'), action ? 7000 : 4500);
+  leaving = setTimeout(() => toast.classList.remove('on'), 4500);
 };
-
-app.changed = (undo, text) => app.toast(text, { label: 'Undo', run: undo });
 
 function tipOff() { tip.classList.remove('on'); }
 function tipAt(spool, x, y, way = 'up') {
@@ -255,12 +222,10 @@ const say = (title, text, x, y) => {
 };
 
 function picked(what) {
-  if (what?.kind === 'outside') {
-    if (app.open?.id !== app.spool) return; // the form is open
-    if (what.inside) panel.querySelector('[data-key=apart]')?.click(); else app.closeSpool();
-  } else if (what?.kind === 'spool') app.openSpool(what.id);
+  if (what?.kind === 'outside') { if (what.inside) panel.querySelector('[data-key=apart]')?.click(); else app.closeSpool(); }
+  else if (what?.kind === 'spool') app.openSpool(what.id);
   else if (what?.kind === 'printer') app.go('try', { printer: what.name });
-  else if (what?.kind === 'dot') app.add(asSpool(what.colour));
+  else hovered(what); // a finger cannot hover, so a dot of the map says its name when it is touched
 }
 
 function hovered(what) {
@@ -270,7 +235,7 @@ function hovered(what) {
   else if (what?.kind === 'printer' && what.page) {
     const there = loads(store.list)[what.name].filter(Boolean).length;
     say(what.name, `${there ? `${there} of 4 slots in use` : 'Nothing loaded'}. Click to try colours.`, ...what.page);
-  } else if (what?.kind === 'dot' && what.page) say(what.colour.colour, `${what.colour.material} ${what.colour.code}. Click to add it.`, ...what.page);
+  } else if (what?.kind === 'dot' && what.page) say(what.colour.colour, `${what.colour.material} ${what.colour.code}`, ...what.page);
   else tipOff();
 }
 
@@ -296,23 +261,12 @@ $('filter').addEventListener('click', () => {
 });
 $('list').addEventListener('click', () => { app.list = !app.list; if (app.spool) app.closeSpool(); cover(); });
 $('light').addEventListener('click', () => { const night = !document.documentElement.hasAttribute('data-night'); memory.set('night', night); setLight(night, 900); });
-$('add').addEventListener('click', () => app.add());
-$('start').addEventListener('click', () => app.add());
-$('save').addEventListener('click', () => { if (app.mode !== 'shelf') app.go('shelf'); else if (app.spool) app.closeSpool(); setPanel(saving(app)); settle(); });
 for (const b of dock.querySelectorAll('button')) b.addEventListener('click', () => (app.mode === b.dataset.mode && b.dataset.mode !== 'shelf' && !app.spool ? app.go('shelf') : app.go(b.dataset.mode)));
-
-store.addEventListener('change', () => {
-  if (app.spool && !find(app.spool)) app.closeSpool();
-  show();
-  app.open?.refresh?.();
-});
-store.addEventListener('saved', () => app.toast('Saved on GitHub.'));
 
 addEventListener('keydown', event => {
   const typing = event.target.closest?.('input, select, textarea');
   if (event.key === 'Escape') {
     if (typing) event.target.blur();
-    else if (app.spool && app.open?.id !== app.spool) app.openSpool(app.spool, { again: true });
     else if (app.spool) app.closeSpool();
     else if (!panel.hidden) app.closePanel();
   } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -326,7 +280,7 @@ addEventListener('hashchange', () => { const id = location.hash.slice(1); if (fi
 function resized() {
   measure();
   if (!app.world) return;
-  app.world.resize(app.spool || app.world.draft ? insets(app.mode !== 'shelf') : insets(), insets());
+  app.world.resize(app.spool ? insets(app.mode !== 'shelf') : insets(), insets());
   tipOff();
 }
 
@@ -336,8 +290,7 @@ dark.addEventListener('change', () => { if (memory.get('night') === null) setLig
 
 const query = new URLSearchParams(location.search);
 try {
-  const [catalogue] = await Promise.all([fetch('data/bambu.json').then(r => r.json()), store.load({ demo: query.has('demo') })]);
-  app.bambu = catalogue;
+  await store.load({ demo: query.has('demo') });
 } catch (error) {
   $('summary').textContent = 'The list of spools could not be read. Try again in a few minutes.';
   throw error;
@@ -348,7 +301,7 @@ summarise();
 try {
   if (query.has('list')) throw new Error('The table was asked for.');
   const [{ World }] = await Promise.all([import('./world.js'), ...[500, 600, 700].map(w => document.fonts.load(`${w} 20px "Bricolage Grotesque"`))]);
-  app.world = new World(canvas, { bambu: app.bambu, onPick: picked, onHover: hovered });
+  app.world = new World(canvas, { bambu: store.bambu, onPick: picked, onHover: hovered });
   app.world.insets = insets();
   app.world.setNight(document.documentElement.hasAttribute('data-night'), 0);
   new ResizeObserver(resized).observe(canvas);

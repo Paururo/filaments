@@ -1,7 +1,7 @@
 // The workshop: the wall, the bench, and one big piece of furniture that holds the
 // spools and has a bay for the two printers. Everything is placed here.
 import * as THREE from 'three';
-import { block, Kit, keep, paint, plate, rod, roundedShape, solid } from './parts.js';
+import { block, Kit, keep, paint, solid } from './parts.js';
 import { birch, canvasTexture, grainNormals, plyEdge } from './textures.js';
 import { fullName } from './data.js';
 

@@ -352,72 +352,42 @@ const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry
 
 export class Spool3D {
   constructor(spool, bambu) {
-    this.bambu = bambu;
+    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand) });
     this.group = new THREE.Group();   // stands on y = 0, turned as the shelf wants
     this.wheel = new THREE.Group();   // turns round its own axis
     this.wheel.position.y = RADIUS;
     this.group.add(this.wheel);
     this.side = new THREE.Group();    // what goes with the near side of the reel
-    this.reel = new THREE.Mesh();
-    this.coil = new THREE.Mesh(once('coil', coilGeometry));
-    this.sticker = new THREE.Mesh(planeFor(0.62, 0.29));
+    this.reel = new THREE.Mesh(once(`reel ${this.style} whole`, () => reelGeometry(this.style, 0, false)), reelMaterial(this.style));
+    this.coil = new THREE.Mesh(once('coil', coilGeometry), plasticMaterial(spool, { bambu }));
+    this.coil.visible = this.part > 0;
+    this.wind();
+    this.sticker = new THREE.Mesh(planeFor(0.62, 0.29), new THREE.MeshStandardMaterial({ map: stickerTexture(spool), roughness: 0.7, transparent: true }));
     this.sticker.position.set(-WIDTH / 2 - 0.004, -0.675, 0);
     this.sticker.rotation.y = -Math.PI / 2;
     for (const m of [this.reel, this.coil]) { m.castShadow = true; m.receiveShadow = true; }
     this.coil.renderOrder = 1; this.reel.renderOrder = 2; this.sticker.renderOrder = 3;
     this.side.add(this.sticker);
+    if (this.style === 'paper') {
+      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ringTexture(spool), roughness: 0.9, transparent: true }));
+      this.print.position.x = -WIDTH / 2 - 0.003;
+      this.print.rotation.y = -Math.PI / 2;
+      this.print.receiveShadow = true;
+      this.print.renderOrder = 2;
+      this.side.add(this.print);
+    }
     this.wheel.add(this.coil, this.reel, this.side);
+    if (spool.status === 'sealed') { this.bag = new Bag(); this.wheel.add(this.bag.mesh); }
     // what the pointer touches
     this.proxy = new THREE.Mesh(once('touch', () => new THREE.CylinderGeometry(RADIUS, RADIUS, WIDTH, 20).rotateZ(Math.PI / 2).translate(0, RADIUS, 0)));
     this.proxy.visible = false;
     this.group.add(this.proxy);
-    this.set(spool);
   }
 
-  set(spool) {
-    const before = this.spool;
-    this.spool = spool;
-    const changed = names => !before || names.some(n => before[n] !== spool[n]);
-    if (changed(['brand'])) {
-      const style = this.style = reelStyle(spool.brand);
-      this.reel.geometry = once(`reel ${style} whole`, () => reelGeometry(style, 0, false));
-      this.reel.material = reelMaterial(style);
-    }
-    if (changed(['material', 'colour', 'hex', 'code'])) {
-      this.coil.material?.dispose?.();
-      this.coil.material = plasticMaterial(spool, { bambu: this.bambu });
-      this.coil.material.emissiveIntensity = this.coil.material.userData.look === 'glow' ? this.dusk ?? 0 : this.coil.material.emissiveIntensity;
-    }
-    if (changed(['brand', 'material', 'hex'])) {
-      this.print?.material.map.dispose(); this.print?.material.dispose(); this.print?.removeFromParent();
-      this.print = null;
-      if (this.style === 'paper') {
-        this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ringTexture(spool), roughness: 0.9, transparent: true }));
-        this.print.position.x = -WIDTH / 2 - 0.003;
-        this.print.rotation.y = -Math.PI / 2;
-        this.print.receiveShadow = true;
-        this.print.renderOrder = 2;
-        this.side.add(this.print);
-      }
-    }
-    if (changed(['id', 'material', 'hex'])) {
-      this.sticker.material?.map?.dispose();
-      this.sticker.material = new THREE.MeshStandardMaterial({ map: stickerTexture(spool), roughness: 0.7, transparent: true });
-    }
-    if (changed(['status'])) {
-      const sealed = spool.status === 'sealed';
-      if (this.bag && !sealed) { this.oldBag?.dispose(); this.oldBag = this.bag; this.bag = null; } // whoever draws the scene takes it off
-      if (!this.bag && sealed) { this.bag = new Bag(); this.bag.setDetail(Boolean(this.near)); this.wheel.add(this.bag.mesh); }
-    }
-    this.setShare(share(spool));
-    if (this.near) { this.setDetail(false); this.setDetail(true); }
-  }
-
-  setShare(part) {
-    this.part = part;
-    const r = coilRadius(part);
+  // As much thread as there is left.
+  wind() {
+    const r = coilRadius(this.part);
     this.coil.scale.set(1, r, r);
-    this.coil.visible = part > 0;
   }
 
   // Filament that glows in the dark.
@@ -428,7 +398,6 @@ export class Spool3D {
 
   // The fine model, for the spool that is looked at from close by.
   setDetail(on) {
-    this.near = on;
     this.reel.visible = !on;
     this.bag?.setDetail(on);
     if (!on) {
@@ -437,8 +406,7 @@ export class Spool3D {
         this.fine.removeFromParent();
         this.fine = this.thread = null;
         this.openUp(0);
-        this.coil.scale.x = 1;
-        this.setShare(this.part);
+        this.wind();
       }
       return;
     }
@@ -466,7 +434,6 @@ export class Spool3D {
 
   // Takes the two sides of the reel apart, from 0 to 1.
   openUp(t) {
-    this.openness = t;
     this.bag?.slip(Math.min(1, t / 0.6));
     const gap = (this.bag ? THREE.MathUtils.smoothstep(t, 0.5, 1) : t) * 0.98; // the bag goes first
     this.side.position.x = -gap;
@@ -475,7 +442,6 @@ export class Spool3D {
 
   dispose() {
     this.bag?.dispose();
-    this.oldBag?.dispose();
     this.setDetail(false);
     this.group.removeFromParent();
     this.coil.material.dispose();

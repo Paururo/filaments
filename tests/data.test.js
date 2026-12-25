@@ -1,39 +1,80 @@
 // Run with: node --test
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as data from '../js/data.js';
 
-const file = name => new URL(name, import.meta.url);
-const bambu = JSON.parse(readFileSync(file('../data/bambu.json'), 'utf8'));
-const python = JSON.parse(execFileSync('python3', [file('test_apply_change.py').pathname, '--results'], { encoding: 'utf8' }));
-const cases = JSON.parse(readFileSync(file('cases.json'), 'utf8'));
+const file = name => readFileSync(new URL(`../data/${name}`, import.meta.url), 'utf8');
+const bambu = JSON.parse(file('bambu.json')), HEAD = data.FIELDS.join(',');
+const read = (...rows) => data.readList(`${[HEAD, ...rows].join('\n')}\n`, bambu);
+const { list: example, problems } = data.readList(file('example.csv'), bambu);
 
-test('the page applies changes as the script does', () => {
-  cases.forEach((item, i) => {
-    let rows = null;
-    try { rows = data.applyChanges(python.start, item.changes, python.day); } catch (error) {
-      assert.ok(error instanceof data.ChangeError, `${item.name}: ${error}`);
+test('a row only needs what the catalogue does not know', () => {
+  const wanted = { id: 'F001', brand: 'Bambu Lab', material: 'PLA Matte', colour: 'Charcoal', code: '11101', hex: '#000000', total_g: '1000', left_g: '650', status: 'open', location: 'X1C slot 1', added: '2026-12-25', notes: 'a, "b" c' };
+  for (const row of [
+    'F001,Bambu Lab,PLA Matte,Charcoal,11101,#000000,1000,650,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
+    'F001,Bambu Lab,PLA Matte,Charcoal,,,1000,650,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
+    'F001,,,,11101,,1000,650,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
+    ' f001 ,bambu, pla matte,CHARCOAL,,000000,1000 g,"649,6",Open,"x1c, 1",2026-12-25,"a, ""b""\nc"',
+  ]) assert.deepEqual(read(row), { list: [wanted], problems: [] }, row);
+});
+
+test('sealed spools are full and empty ones are nowhere', () => {
+  const { list, problems: none } = read('F001,,,,11101,,1000,,sealed,,,', 'F002,,,,11101,,1000,300,empty,X1C slot 1,,', 'F003,,,,11101,,1000,,open,,,', 'F004,eSUN,PLA+,Fire red,,#c8102e #FFFFFF,,,open,Dry box,,');
+  assert.deepEqual(none, []);
+  assert.deepEqual(list.map(s => [s.left_g, s.location]), [['1000', ''], ['0', ''], ['', ''], ['', 'Dry box']]);
+  assert.equal(list[3].hex, '#C8102E #FFFFFF');
+});
+
+test('a list saved by Excel is the same list', () => {
+  const text = file('example.csv');
+  for (const other of [`\uFEFF${text}`, text.replaceAll('\n', '\r\n'), text.replaceAll(',', ';'), `${text}\n,,,,,,,,,,,\n`, text.trimEnd()]) assert.deepEqual(data.readList(other, bambu), { list: example, problems: [] });
+  assert.deepEqual(data.readList(`${HEAD}\n`, bambu), { list: [], problems: [] });
+});
+
+test('mistakes are told, with their line', () => {
+  const good = 'F001,,,,11101,,1000,650,open,X1C slot 1,,';
+  for (const [row, text] of [
+    ['F002,,,,11101,,1000,650,open,,', 'This row has 11 cells instead of 12. A text with a comma needs quotes around it.'],
+    ['F001,,,,11101,,1000,650,open,,,', 'There is another F001.'],
+    ['12,,,,11101,,1000,650,open,,,', 'The id must look like F001.'],
+    [',,,,11101,,1000,650,open,,,', 'The id must look like F001.'],
+    ['F002,Bambu Lab,PLA Basic,Charcoal,11101,,1000,650,open,,,', 'The code 11101 is for PLA Matte Charcoal.'],
+    ['F002,Bambu Lab,PLA Matte,Charcoall,,,1000,650,open,,,', 'This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.'],
+    ['F002,eSUN,PLA Matte,Charcoal,11101,,1000,650,open,,,', 'This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.'],
+    ['F002,eSUN,PLA+,,,#A1B2C3,1000,650,open,,,', 'The colour is missing.'],
+    ['F002,eSUN,PLA+,Red,,red,1000,650,open,,,', 'The hex must look like #A1B2C3.'],
+    ['F002,,,,11101,,1000,650,used,,,', 'The status must be sealed, open or empty.'],
+    ['F002,,,,11101,,1000,650,,,,', 'The status must be sealed, open or empty.'],
+    ['F002,,,,11101,,1000,,sealed,A1 slot 1,,', 'A sealed spool cannot be in a printer.'],
+    ['F002,,,,11101,,1000,650,open,A1 slot 5,,', 'The slots of a printer go from 1 to 4.'],
+    ['F002,,,,11101,,1000,650,open,X1C slot 1,,', 'F001 is in X1C slot 1 too.'],
+    ['F002,,,,11101,,1000,half,open,,,', 'left_g must be a number of grams.'],
+    ['F002,,,,11101,,500,650,open,,,', 'There are 650 g left, and a full spool has 500 g.'],
+    ['F002,,,,11101,,1000,650,open,,25/12/2026,', 'The date must look like 2026-12-25.'],
+    ['F002,,,,11101,,1000,650,open,,2026-25-12,', 'The date must look like 2026-12-25.'],
+  ]) assert.deepEqual(read(good, '', row).problems.map(p => [p.line, p.text]), [[4, text]], row);
+  const { list, problems: all } = read(good, 'F001,eSUN,PLA+,Red,,,1000,3,used,,,', ',,,,11101,,1000,3,open,,,');
+  assert.deepEqual([list.map(s => s.left_g), all.map(p => p.line)], [['650'], [3, 3, 3, 4]], 'everything is told at once, and the first of two with the same id stays');
+  assert.deepEqual(data.readList('id,brand,material,color,code,hex,total_g,left_g,status,location,added,notes\n', bambu).problems, [{ line: 1, text: 'The column colour is missing.' }]);
+});
+
+test('the page can work with any list, however broken', () => {
+  let seed = 7;
+  const text = file('example.csv'), any = n => { seed = (seed * 48271) % 2147483647; return seed % n; }, bits = [',', '"', '\n', ';', '#', 'x', '', '-9', 'X1C slot 1', '\uFEFF'];
+  for (let round = 0; round < 400; round++) {
+    let broken = text;
+    for (let i = 0; i <= any(12); i++) { const at = any(broken.length); broken = broken.slice(0, at) + bits[any(bits.length)] + broken.slice(at + any(30)); }
+    const { list } = data.readList(broken, bambu);
+    assert.equal(new Set(list.map(s => s.id)).size, list.length);
+    for (const s of list) {
+      assert.ok(data.hexes(s).every(hex => /^#[0-9A-F]{6}$/.test(hex)) && data.STATUSES.includes(s.status), JSON.stringify(s));
+      assert.ok(/^\d*$/.test(s.left_g + s.total_g) && s.id, JSON.stringify(s));
+      assert.ok(data.share(s) >= 0 && data.share(s) <= 1);
     }
-    assert.deepEqual(rows, python.results[i].rows, item.name);
-  });
-});
-
-test('saved changes are recognised', () => {
-  for (const [i, item] of cases.entries()) {
-    const rows = python.results[i].rows;
-    if (!rows || item.name.includes('then change')) continue;
-    assert.equal(data.hasChanges(rows, item.changes, python.start), true, item.name);
-    assert.equal(data.hasChanges(python.start, item.changes, python.start), false, item.name);
+    for (const order of ['id', 'left', 'material', 'place', 'colour']) data.sortSpools(data.filterSpools(list, { text: 'pla' }), order);
+    data.palettes(list, 4); data.loads(list); data.missingColours(list, bambu.colours, 2);
   }
-});
-
-test('CSV with quotes, commas and an empty list', () => {
-  const [row] = data.parseCSV('id,notes\nF001,"a, ""b""\nc"\n');
-  assert.deepEqual(row, { id: 'F001', notes: 'a, "b"\nc' });
-  assert.deepEqual(data.parseCSV('id,notes\n'), []);
-  assert.deepEqual(data.parseCSV(''), []);
 });
 
 test('CIEDE2000 matches the published test pairs', () => {
@@ -72,18 +113,18 @@ test('finish and colour family', () => {
 });
 
 test('filters', () => {
-  const list = data.parseCSV(readFileSync(file('../data/example.csv'), 'utf8'));
+  const list = example;
   assert.ok(list.length > 20);
+  assert.deepEqual(problems, []);
   assert.ok(data.filterSpools(list, {}).every(s => s.status !== 'empty'));
   assert.ok(data.filterSpools(list, { grams: 500 }).every(s => data.left(s) >= 500));
   assert.ok(data.filterSpools(list, { status: 'low' }).every(s => data.left(s) <= data.LOW));
   assert.equal(data.filterSpools(list, { text: 'zzz' }).length, 0);
   assert.ok(data.filterSpools(list, { text: 'blue matte' }).length > 0);
-  for (const s of list) assert.deepEqual(data.cleanSpool(s), s, `${s.id} is written as the script would`);
 });
 
 test('combinations never hold two colours that look alike', () => {
-  const list = data.parseCSV(readFileSync(file('../data/example.csv'), 'utf8'));
+  const list = example;
   for (let seed = 0; seed < 12; seed++) {
     for (const size of [2, 3, 4]) {
       for (const set of data.palettes(list, size, seed)) {
@@ -96,7 +137,7 @@ test('combinations never hold two colours that look alike', () => {
 });
 
 test('missing colours are far from the shelf', () => {
-  const list = data.parseCSV(readFileSync(file('../data/example.csv'), 'utf8'));
+  const list = example;
   for (const c of data.missingColours(list, bambu.colours)) assert.ok(list.every(s => s.status === 'empty' || data.nearest(s, c.hex[0]) > 8));
   assert.equal(data.missingColours([], bambu.colours).length, 6);
 });

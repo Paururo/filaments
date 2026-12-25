@@ -3,101 +3,89 @@
 
 export const FIELDS = ['id', 'brand', 'material', 'colour', 'code', 'hex', 'total_g', 'left_g',
   'status', 'location', 'added', 'notes'];
-export const EDITABLE = FIELDS.filter(name => name !== 'id' && name !== 'added');
 export const STATUSES = ['sealed', 'open', 'empty'];
 export const LOW = 150; // grams left from which a spool counts as running low
 
-/* ---------- the CSV ---------- */
+/* ---------- the list ---------- */
 
-export function parseCSV(text) {
-  const rows = [];
-  let row = [], cell = '', quoted = false;
+// The rows of a CSV, each with the line where it starts. A Spanish Excel writes ; between the cells.
+function cut(text) {
+  const rows = [], between = /^[^\n,]*;/.test(text) ? ';' : ',';
+  let cells = [], cell = '', quoted = false, line = 1, start = 1;
+  const end = () => { rows.push({ line: start, cells: [...cells, cell].map(c => c.trim().replace(/\s+/g, ' ')) }); cells = []; cell = ''; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    if (c === '\n') line++;
     if (quoted) {
       if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (c === '"') quoted = false;
       else cell += c;
     } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
-    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
-    else if (c !== '\r') cell += c;
+    else if (c === between) { cells.push(cell); cell = ''; }
+    else if (c === '\n') { end(); start = line; }
+    else cell += c;
   }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  const [head = [], ...body] = rows;
-  return body.filter(r => r.length === head.length)
-    .map(r => Object.fromEntries(head.map((name, i) => [name, r[i]])));
+  end();
+  return rows.filter(row => row.cells.some(Boolean)); // without the empty lines
 }
 
-/* ---------- changes: the same rules as scripts/apply_change.py ---------- */
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-export class ChangeError extends Error {}
+// Reads the list, and says what is wrong in it. The page shows as much as it can of a list with
+// mistakes, and the check that runs on every commit does not let them pass.
+export function readList(text, bambu) {
+  const [head = { cells: [] }, ...rows] = cut(text);
+  const names = head.cells.map(name => name.toLowerCase()), list = [], problems = [], slots = {};
+  for (const name of FIELDS) if (!names.includes(name)) problems.push({ line: 1, text: `The column ${name} is missing.` });
 
-function grams(name, value) {
-  if (value === '') return '';
-  if (!/^\d{1,5}$/.test(value)) throw new ChangeError(`${name} must be a whole number of grams.`);
-  return String(Number(value));
-}
+  for (const { line, cells } of rows) {
+    const s = Object.fromEntries(FIELDS.map(name => [name, cells[names.indexOf(name)] ?? '']));
+    s.id = s.id.toUpperCase();
+    const wrong = message => problems.push({ line, id: s.id, text: message });
+    if (cells.length !== names.length) wrong(`This row has ${cells.length} cells instead of ${names.length}. A text with a comma needs quotes around it.`);
 
-export function cleanSpool(spool) {
-  const s = {};
-  for (const name of FIELDS) s[name] = String(spool[name] ?? '');
-  for (const name of EDITABLE) s[name] = s[name].split(/\s+/).filter(Boolean).join(' ').slice(0, 300);
-  for (const name of ['brand', 'material', 'colour']) {
-    if (!s[name]) throw new ChangeError(`${name} is empty.`);
-  }
-  if (!/^#[0-9a-f]{6}( #[0-9a-f]{6})*$/i.test(s.hex)) throw new ChangeError('hex must look like #A1B2C3.');
-  s.hex = s.hex.toUpperCase();
-  if (!STATUSES.includes(s.status)) throw new ChangeError('status must be sealed, open or empty.');
-  s.total_g = grams('total_g', s.total_g);
-  s.left_g = s.status === 'empty' ? '0' : grams('left_g', s.left_g);
-  if (s.total_g && s.left_g && Number(s.left_g) > Number(s.total_g)) {
-    throw new ChangeError('left_g is larger than total_g.');
-  }
-  return s;
-}
+    const twin = list.find(o => same(o.id, s.id));
+    if (twin) wrong(`There is another ${twin.id}.`);
+    else if (!/^F\d{3,}$/.test(s.id)) wrong('The id must look like F001.');
 
-export function applyChanges(rows, changes, today) {
-  let list = rows;
-  for (const change of changes) {
-    if (change.action === 'add') {
-      const spool = cleanSpool({ ...change.spool, id: '', added: today });
-      const last = Math.max(0, ...list.map(s => Number(s.id.slice(1))));
-      const count = change.count ?? 1;
-      list = [...list, ...Array.from({ length: count }, (_, i) =>
-        ({ ...spool, id: `F${String(last + i + 1).padStart(3, '0')}` }))];
-      continue;
+    // What the catalogue knows does not need to be written: the code is enough, or the name.
+    const known = (!s.brand || /^bambu/i.test(s.brand)) && bambu.colours.find(c => (s.code ? c.code === s.code : same(c.material, s.material) && same(c.colour, s.colour)));
+    if (known) {
+      const { material, colour, code } = known;
+      if (same(s.material || material, material) && same(s.colour || colour, colour)) Object.assign(s, { brand: 'Bambu Lab', material, colour, code });
+      else wrong(`The code ${code} is for ${material} ${colour}.`);
+      s.hex ||= known.hex.join(' ');
     }
-    const index = list.findIndex(s => s.id === change.id);
-    if (index < 0) throw new ChangeError(`There is no spool ${change.id}.`);
-    if (change.action === 'remove') list = list.filter((_, i) => i !== index);
-    else if (change.action === 'update') {
-      const edits = Object.fromEntries(Object.entries(change.spool).filter(([name]) => EDITABLE.includes(name)));
-      list = list.with(index, cleanSpool({ ...list[index], ...edits }));
-    } else throw new ChangeError('action must be add, update or remove.');
-  }
-  return list;
-}
+    for (const name of ['brand', 'material', 'colour']) if (!s[name]) wrong(`The ${name} is missing.`);
 
-// Whether a list that was just read already has the changes that were sent.
-export function hasChanges(rows, changes, before) {
-  const old = new Set(before.map(s => s.id));
-  const same = (s, spool) => EDITABLE.every(name => !(name in spool) || s[name] === spool[name]);
-  const fresh = rows.filter(s => !old.has(s.id));
-  for (const change of changes) {
-    const row = rows.find(s => s.id === change.id);
-    if (change.action === 'remove' && row) return false;
-    if (change.action === 'update' && !(row && same(row, change.spool))) return false;
-    if (change.action === 'add') {
-      const spool = cleanSpool({ ...change.spool, id: '', added: '' });
-      for (let i = 0; i < (change.count ?? 1); i++) {
-        const at = fresh.findIndex(s => same(s, Object.fromEntries(EDITABLE.map(n => [n, spool[n]]))));
-        if (at < 0) return false;
-        fresh.splice(at, 1);
-      }
+    const paints = s.hex.toUpperCase().split(/\s+/).filter(Boolean).map(v => `#${v.replace('#', '')}`);
+    if (!paints.length) wrong('This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.');
+    else if (!paints.every(v => /^#[0-9A-F]{6}$/.test(v))) { wrong('The hex must look like #A1B2C3.'); paints.length = 0; }
+    s.hex = paints.join(' ') || '#8C9396';
+
+    const place = loadedIn(s);
+    s.status = s.status.toLowerCase();
+    if (!STATUSES.includes(s.status)) { wrong('The status must be sealed, open or empty.'); s.status = 'open'; }
+    if (place && s.status === 'sealed') { wrong('A sealed spool cannot be in a printer.'); s.status = 'open'; }
+    if (/^(x1c|a1) slot/i.test(s.location) && !place) wrong('The slots of a printer go from 1 to 4.');
+    if (place && s.status !== 'empty') {
+      s.location = slotName(place.printer, place.slot);
+      if (slots[s.location]) { wrong(`${slots[s.location]} is in ${s.location} too.`); s.location = ''; } else slots[s.location] = s.id;
     }
+
+    for (const name of ['total_g', 'left_g']) {
+      const grams = s[name].replace(/\s*g$/i, '').replace(',', '.');
+      if (/^\d{0,5}(\.\d+)?$/.test(grams)) s[name] = grams && String(Math.round(Number(grams)));
+      else { wrong(`${name} must be a number of grams.`); s[name] = ''; }
+    }
+    if (s.status === 'empty') Object.assign(s, { left_g: '0', location: '' });
+    if (s.status === 'sealed') s.left_g ||= s.total_g;
+    if (s.total_g && Number(s.left_g) > Number(s.total_g)) wrong(`There are ${s.left_g} g left, and a full spool has ${s.total_g} g.`);
+
+    if (s.added && !(/^\d{4}-\d\d-\d\d$/.test(s.added) && Date.parse(s.added))) { wrong('The date must look like 2026-12-25.'); s.added = ''; }
+    if (s.id && !twin) list.push(s);
   }
-  return true;
+  return { list, problems };
 }
 
 /* ---------- a spool ---------- */

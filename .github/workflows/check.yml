@@ -1,0 +1,26 @@
+name: Check
+
+# Looks for mistakes in data/filaments.csv, and runs the tests of the page. If something is
+# wrong the commit gets a red cross, with the line of the list and what is wrong in it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The list of spools
+        run: node scripts/check_list.mjs
+      - name: The page
+        if: ${{ !cancelled() }}
+        run: node --test && python3 -m unittest discover -s tests

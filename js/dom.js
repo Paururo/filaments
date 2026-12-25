@@ -16,24 +16,14 @@ export function h(tag, props = {}, ...children) {
 }
 
 const ICONS = {
-  shelf: '<path d="M2 9.4h16M2 17.6h16"/><circle cx="6" cy="5.9" r="3.2"/><circle cx="13.6" cy="5.9" r="3.2"/><circle cx="6" cy="14.1" r="3.2"/>',
-  map: '<ellipse cx="10" cy="10.6" rx="8" ry="3.6"/><path d="M10 2v16"/><circle cx="4.6" cy="7" r="1.7"/><circle cx="14.6" cy="5" r="1.7"/><circle cx="13.6" cy="15" r="1.7"/>',
   try: '<path d="M3 2.8h14v14.4H3zM3 14h14M10 2.8v3M8.2 5.8h3.6L10 8.2z"/><path d="M7.4 14v-2.6h5.2V14"/>',
-  numbers: '<path d="M3.5 17V9.5M8 17V3.5M12.5 17v-5.5M17 17V7"/>',
   stickers: '<path d="M3 3h5.2v5.2H3zM11.8 3H17v5.2h-5.2zM3 11.8h5.2V17H3zM11.8 11.8h2v2h-2zM17 11.8v2.4M12 17h2.2M17 17h.01"/>',
-  list: '<path d="M7 4.8h10M7 10h10M7 15.2h10M3.2 4.8h.01M3.2 10h.01M3.2 15.2h.01"/>',
-  search: '<circle cx="8.7" cy="8.7" r="5.4"/><path d="m12.8 12.8 4.4 4.4"/>',
-  filters: '<path d="M2.5 5.5h9M15.5 5.5h2M2.5 14.5h2M8.5 14.5h9"/><circle cx="13.5" cy="5.5" r="2"/><circle cx="6.5" cy="14.5" r="2"/>',
   sun: '<circle cx="10" cy="10" r="3.5"/><path d="M10 1.6v2M10 16.4v2M1.6 10h2M16.4 10h2M4.1 4.1l1.4 1.4M14.5 14.5l1.4 1.4M15.9 4.1l-1.4 1.4M5.5 14.5l-1.4 1.4"/>',
   moon: '<path d="M16.8 11.9A7.2 7.2 0 0 1 8.1 3.2a7.2 7.2 0 1 0 8.7 8.7z"/>',
-  plus: '<path d="M10 3.5v13M3.5 10h13"/>',
   close: '<path d="m4.5 4.5 11 11M15.5 4.5l-11 11"/>',
   prev: '<path d="M12.5 4 6.5 10l6 6"/>',
   next: '<path d="m7.5 4 6 6-6 6"/>',
-  scale: '<path d="M3 9h14l-1 8H4zM5 5.6h10M10 5.6V9"/><path d="M7.8 13.2h4.4"/>',
   apart: '<circle cx="4.4" cy="10" r="2.4"/><circle cx="15.6" cy="10" r="2.4"/><path d="M8.6 5.5h2.8v9H8.6z"/>',
-  edit: '<path d="m4 16 .8-3.6L13.6 3.6l2.8 2.8L7.6 15.2z"/>',
-  bin: '<path d="M3.5 5.5h13M8 5.5v-2h4v2M5.2 5.5l.8 11h8l.8-11"/>',
   photo: '<path d="M2.5 5.5h3.8l1.2-2h5l1.2 2h3.8v11h-15z"/><circle cx="10" cy="10.7" r="3"/>',
   check: '<path d="m3.5 10.5 4.2 4.2 8.8-9.2"/>',
 };
@@ -80,6 +70,7 @@ export function tint(node, spool) {
   return node;
 }
 
+export const day = date => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 export const kilos = grams => (grams < 1000 ? `${Math.round(grams)} g` : `${(grams / 1000).toFixed(1)} kg`);
 export const length = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
 
@@ -96,7 +87,7 @@ export const threadOf = (spool, bambu, grams = left(spool)) => {
 
 /* ---------- forms ---------- */
 
-export const field = (label, control, hint) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), control, hint && h('span', { class: 'hint' }, hint));
+export const field = (label, control) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), control);
 
 export const options = (values, chosen) => values.map(v => {
   const [value, text] = Array.isArray(v) ? v : [v, v], option = h('option', { value }, text);

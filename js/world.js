@@ -6,7 +6,6 @@ import { Workshop } from './workshop.js';
 import { plasticMaterial, RADIUS, Spool3D } from './spool3d.js';
 import { A1, X1C } from './printers.js';
 import { partNames, pieceParts, toolPath } from './pieces.js';
-import { Scale } from './scale.js';
 import { hexes, lab, loads, palettes } from './data.js';
 
 const { lerp, smoothstep, clamp } = THREE.MathUtils;
@@ -100,9 +99,8 @@ export class World {
 
   /* ---------- putting the spools in their places ---------- */
 
-  // `list` is what is shown, in order; `total` is how many spools the furniture is for, and
-  // `front` is the spool that somebody is looking at, which may not be in the list any more.
-  setSpools(list, { total = list.length, filtered = false, first = false, all = list, front = null } = {}) {
+  // `list` is what is shown, in order, and `total` is how many spools the furniture is for.
+  setSpools(list, { total = list.length, filtered = false, first = false, all = list } = {}) {
     this.total = total;
     this.all = all; // also the ones that a search leaves out
     this.list = list;
@@ -110,7 +108,7 @@ export class World {
     const rebuilt = this.furnish();
     this.setHome();
     if (first) this.stage.view = this.stage.home;
-    this.arrange(list, { first, front });
+    this.arrange(list, { first });
     if (this.mode === 'map') { this.spreadMap(); this.poseMap(); }
     this.found = filtered && list.length && this.mode === 'shelf' ? this.closeUp() : null;
     if (!first && this.mode === 'shelf' && !this.held) this.stage.fly(this.found ?? this.stage.home, rebuilt ? 1100 : 850);
@@ -130,7 +128,7 @@ export class World {
     return view.distance < this.stage.home.distance || (this.seated.size && !this.shop.layout.wide) ? view : null;
   }
 
-  arrange(list, { now = false, first = false, front = null } = {}) {
+  arrange(list, { now = false, first = false } = {}) {
     const { stage, shop } = this, slots = shop.slots(), seats = loads(list);
     this.seated = new Map();
     for (const [name, spools] of Object.entries(seats)) spools.forEach((spool, i) => {
@@ -141,7 +139,7 @@ export class World {
     const shelf = list.filter(s => !this.seated.has(s.id)), wanted = new Set(list.map(s => s.id));
     for (const [id, actor] of this.actors) {
       actor.parting = !wanted.has(id) && actor === this.held?.actor && !this.held.leaving; // it goes when it is let go
-      if (actor.parting) { if (front?.id === id) { actor.obj.set(front); this.strip(actor); } } else if (!wanted.has(id)) this.leave(actor, now);
+      if (!wanted.has(id) && !actor.parting) this.leave(actor, now);
     }
     let n = 0;
     list.forEach(spool => {
@@ -155,9 +153,9 @@ export class World {
         actor.obj.group.userData.actor = actor;
         this.actors.set(spool.id, actor);
         stage.room.scene.add(actor.obj.group);
-        const start = this.birth?.clone() ?? home.position.clone().add(V3((Math.random() - 0.5) * 3, 3 + Math.random() * 2, 7 + Math.random() * 3));
-        this.place(actor, { position: start, angle: home.angle + 1.4, scale: this.birth ? 1 : 0.6 });
-      } else { actor.obj.set(spool); this.strip(actor); }
+        const start = home.position.clone().add(V3((Math.random() - 0.5) * 3, 3 + Math.random() * 2, 7 + Math.random() * 3));
+        this.place(actor, { position: start, angle: home.angle + 1.4, scale: 0.6 });
+      }
       actor.leaving = false;
       actor.obj.group.visible = true;
       const before = actor.home;
@@ -168,20 +166,11 @@ export class World {
       if (now) this.place(actor, home);
       else if (!same) this.move(actor, home, { ms: first ? 950 : 780, delay: first ? 60 + i * 22 : Math.min(500, Math.max(0, i) * 11), arc: fresh ? 0.4 : 1.5, lift: fresh ? 0.6 : 0 });
     });
-    this.birth = null;
     this.shelfOrder = shelf;
     if (first && !calm.matches) stage.tween(1, () => { shop.setTags(shelf); }, { delay: 500 }); else shop.setTags(shelf);
     this.showLoads(loads(this.all));
     this.decorate(list, slots, shelf.length, first ? 900 : 0);
     stage.changed();
-  }
-
-  // Takes the bag off a spool that was opened just now.
-  strip(actor) {
-    const { oldBag } = actor.obj;
-    if (!oldBag) return;
-    actor.obj.oldBag = null;
-    this.stage.tween(1100, t => { oldBag.slip(t); if (this.held?.actor === actor) this.stage.touched(); }, { key: `bag ${actor.id}` }).then(() => { oldBag.dispose(); this.stage.changed(); });
   }
 
   // What the printers say about the spools they hold.
@@ -202,8 +191,7 @@ export class World {
     const gone = () => { if (actor.leaving) { this.actors.delete(actor.id); actor.obj.dispose(); this.stage.changed(); } };
     if (now) return gone();
     const p = actor.obj.group.position, angle = actor.obj.group.rotation.y + 0.8;
-    if (actor === this.held?.actor && actor.obj.spool.status === 'empty') this.move(actor, { position: p.clone().add(V3(0, -6, 0)), angle, scale: 1 }, { ms: 620, arc: 0, easing: t => t * t }).then(gone); // an empty reel is dropped
-    else this.move(actor, { position: p.clone().add(V3(0, 0.6, 2.4)), angle, scale: 0.001 }, { ms: 420, arc: 0 }).then(gone);
+    this.move(actor, { position: p.clone().add(V3(0, 0.6, 2.4)), angle, scale: 0.001 }, { ms: 420, arc: 0 }).then(gone);
   }
 
   // A few printed pieces in the empty end of the shelf.
@@ -314,7 +302,8 @@ export class World {
 
   tap(x, y) {
     if (this.held || this.mode === 'print') return this.onPick(this.held ? { kind: 'outside', inside: this.touchesHeld(x, y) } : null);
-    this.onPick(this.under(x, y));
+    const what = this.under(x, y);
+    this.onPick(what && { ...what, page: [x, y] });
   }
 
   touchesHeld(x, y) {
@@ -353,7 +342,7 @@ export class World {
     stage.settle();
     for (const key of [`move ${id}`]) for (const t of stage.tweens) if (t.key === key) stage.tweens.delete(t);
     const g = actor.obj.group;
-    this.held = { actor, out: 0, yaw: 1.02, pitch: 0.16, spin: 0, tip: 0, zoom: 1, flat: 0, open: 0, insets,
+    this.held = { actor, out: 0, yaw: 1.02, pitch: 0.16, spin: 0, tip: 0, zoom: 1, open: 0, insets,
       from: { position: g.position.clone(), quaternion: g.quaternion.clone(), scale: g.scale.x } };
     stage.front.scene.add(g);
     actor.obj.setDetail(true);
@@ -389,17 +378,8 @@ export class World {
     if (this.mode === 'map') this.poseMap();
     if (!held) return;
     const { obj } = held.actor, g = obj.group, camera = stage.camera.quaternion, middle = RADIUS;
-    const tall = 2.25 + held.flat * 0.5, wide = tall + held.open * 1.5;
-    const spot = this.spot(tall / held.zoom, 0.68, wide / held.zoom);
+    const tall = 2.25, spot = this.spot(tall / held.zoom, 0.68, (tall + held.open * 1.5) / held.zoom);
     const turned = camera.clone().multiply(euler(held.pitch, 0)).multiply(euler(0, held.yaw + (held.twist ?? 0)));
-    if (held.flat) { // lying on the scale, with its axis upright
-      const base = camera.clone().multiply(euler(0.62, 0)), lying = base.clone().multiply(euler(0, 0.0)).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, held.yaw * 0.2, -Math.PI / 2, 'YXZ')));
-      turned.slerp(lying, held.flat);
-      const down = spot.clone().addScaledVector(V3(0, -1, 0).applyQuaternion(base), 0.55);
-      this.scale.group.position.copy(down).addScaledVector(V3(0, 1, 0).applyQuaternion(base), -0.375 - (1 - held.flat) * 3);
-      this.scale.group.quaternion.copy(base);
-      spot.copy(down).addScaledVector(V3(0, 1, 0).applyQuaternion(base), 0.335 + (1 - held.flat) * 0.6);
-    }
     const centre = held.from.position.clone().add(V3(0, middle * held.from.scale, 0)).lerp(spot, held.out);
     g.quaternion.slerpQuaternions(held.from.quaternion, turned, smoothstep(held.out, 0.05, 0.95));
     g.scale.setScalar(lerp(held.from.scale, 1, held.out));
@@ -414,8 +394,6 @@ export class World {
     const { actor } = held, { obj } = actor, g = obj.group, onMap = this.mode === 'map';
     if (actor.parting) this.leave(actor);
     if (!keep) stage.grip = onMap ? this.map.grip : null;
-    this.scale?.group.removeFromParent();
-    held.flat = 0;
     if (onMap && !keep && !actor.leaving) { // it shrinks to its place on the map
       held.leaving = true;
       const { open } = held;
@@ -461,50 +439,6 @@ export class World {
       obj.openUp(held.open);
       this.pose();
     }, { key: 'open' });
-  }
-
-  // Lays the spool on the scale, or takes it off.
-  weigh(on) {
-    const { held, stage } = this;
-    if (!held) return;
-    if (on) {
-      this.scale ??= new Scale();
-      this.scale.show(0);
-      stage.front.scene.add(this.scale.group);
-      if (held.open) this.openUp(false);
-    }
-    const from = held.flat;
-    return stage.tween(800, t => { held.flat = lerp(from, on ? 1 : 0, t); this.pose(); }, { key: 'weigh' })
-      .then(done => { if (done && !on) this.scale?.group.removeFromParent(); });
-  }
-
-  showWeight(grams) { if (this.scale?.show(grams)) this.stage.touched(); }
-
-  // Changes what is held at once, while a form is being filled in.
-  redraw(spool) {
-    if (this.held) { this.held.actor.obj.set(spool); this.strip(this.held.actor); }
-    this.stage.touched();
-  }
-
-  // A spool that does not exist yet, shown while it is being added.
-  preview(spool, insets) {
-    if (spool && !this.draft) {
-      const obj = new Spool3D(spool, this.bambu), actor = this.draft = { id: 'draft', obj, home: null, scale: 1 };
-      obj.group.userData.actor = actor;
-      const from = this.spot(2.2, 0.62).addScaledVector(this.stage.camera.getWorldDirection(V3()), -4).add(V3(0, -4, 0));
-      obj.group.position.copy(from);
-      this.actors.set('draft', actor);
-      this.hold('draft', insets);
-    } else if (spool) this.redraw(spool);
-    else if (this.draft) {
-      const { obj } = this.draft;
-      this.birth = obj.group.position.clone();
-      this.actors.delete('draft');
-      this.draft = null;
-      if (this.held?.actor.id === 'draft') { this.held = null; this.stage.grip = null; this.focus(false, 600).then(done => { if (done && !this.held && this.mode !== 'map') this.stage.setFront(false); }); }
-      obj.dispose();
-      this.stage.changed();
-    }
   }
 
   // Gets ready what a spool needs to be seen from close by, a little at a time while

@@ -1,17 +1,17 @@
 // Try colours together: the spools go to a printer and a small piece is printed with them.
-import { closestPair, HARD_TO_TELL, left, loads, palettes, PRINTERS, slotName, sortSpools, weighed } from '../data.js';
-import { button, choice, h, icon, options, reel, reelButton, refill } from '../dom.js';
+import { closestPair, HARD_TO_TELL, left, loads, palettes, PRINTERS, sortSpools, weighed } from '../data.js';
+import { button, choice, h, icon, reel, reelButton, refill } from '../dom.js';
 
 const PIECES = [['phage', 'Phage'], ['virus', 'Virus'], ['helix', 'DNA'], ['cactus', 'Cactus'], ['vase', 'Vase']];
 
 export function tryout(app, { first = null, printer = null } = {}) {
   const { store, world } = app, node = h('div', { class: 'card' });
-  const have = () => store.list.filter(s => s.status !== 'empty'), find = id => have().find(s => s.id === id);
+  const all = store.list.filter(s => s.status !== 'empty'), find = id => all.find(s => s.id === id);
   const plan = app.trial ??= { printer: 'X1C', kind: 'phage', size: 4, ids: [], needs: {}, seed: 0, slot: 0 };
 
   // The first set of colours: around one spool, what is in the printer, or an idea.
   function fill() {
-    const all = have(), size = Math.min(plan.size, all.length), chosen = plan.ids.map(find).filter(Boolean);
+    const size = Math.min(plan.size, all.length), chosen = plan.ids.map(find);
     const start = first ? [first] : chosen.length ? chosen : loads(all)[plan.printer].filter(Boolean);
     const ideas = palettes(all, size, plan.seed).flatMap(set => set.spools);
     for (const s of [...ideas, ...sortSpools(all, 'colour')]) {
@@ -46,7 +46,6 @@ export function tryout(app, { first = null, printer = null } = {}) {
   }
 
   function draw() {
-    const all = have();
     if (all.length < 2) {
       refill(node, app.head('Try colours'), h('div', { class: 'body' }, h('section', {}, h('p', {}, 'This needs at least two spools on the shelf.'))));
       return;
@@ -76,15 +75,11 @@ export function tryout(app, { first = null, printer = null } = {}) {
           h('span', { class: 'row tight' }, set.spools.map(s => reel(s))), h('span', {}, set.name)))),
         h('div', { class: 'row wrap' }, button('Other ideas', { onclick: () => { plan.seed++; draw(); }, 'data-key': 'more' }),
           button('Print it again', { name: 'try', onclick: () => print(true), 'data-key': 'again' }))),
-      h('section', {},
-        same ? h('p', { class: 'quiet' }, icon('check'), ` These are the spools in the ${plan.printer}.`)
-          : button(`They are in the ${plan.printer} now`, { onclick: () => app.loadPrinter(plan.printer, plan.ids), 'data-key': 'load' }),
-        !same && h('p', { class: 'hint' }, `Writes down ${slotName(plan.printer, 1)} to ${spools.length} as the place of these spools.`))));
+      same && h('section', {}, h('p', { class: 'quiet' }, icon('check'), ` These are the spools in the ${plan.printer}.`))));
   }
 
-  if (printer && printer !== plan.printer) { plan.printer = printer; if (!first) plan.ids = loads(have())[printer].filter(Boolean).map(s => s.id); }
-  if (plan.ids.some(id => !find(id))) plan.ids = [];
-  if (have().length >= 2) { fill(); print(); }
+  if (printer && printer !== plan.printer) { plan.printer = printer; if (!first) plan.ids = loads(all)[printer].filter(Boolean).map(s => s.id); }
+  if (all.length >= 2) { fill(); print(); }
   draw();
-  return { node, title: () => 'Try colours', refresh() { if (plan.ids.some(id => !find(id))) { plan.ids = []; if (have().length >= 2) { fill(); print(); } } draw(); } };
+  return { node, title: () => 'Try colours' };
 }

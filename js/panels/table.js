@@ -1,6 +1,6 @@
 // The same spools as a table. It is also what the page shows when it cannot draw in 3D.
 import { isLow, left, share, weighed } from '../data.js';
-import { h, reel } from '../dom.js';
+import { day, h, reel } from '../dom.js';
 
 export function table(app, list) {
   if (!list.length) return h('p', { class: 'nothing' }, 'No spool matches the search.');
@@ -12,5 +12,5 @@ export function table(app, list) {
         h('span', { class: 'meter', style: { '--part': `${share(s) * 100}%`, '--paint': s.hex.split(' ')[0] } })),
       h('td', { class: 'place' }, s.location || 'Shelf'),
       h('td', { class: 'state' }, s.status[0].toUpperCase() + s.status.slice(1)),
-      h('td', { class: 'added' }, s.added)))));
+      h('td', { class: 'added' }, s.added && day(s.added))))));
 }
