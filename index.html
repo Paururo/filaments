@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Filament shelf</title>
+  <meta name="description" content="The 3D printing filaments I have at home, and how much is left of each.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%2322262A'/%3E%3Ccircle cx='50' cy='50' r='27' fill='none' stroke='%23D0503F' stroke-width='24'/%3E%3Ccircle cx='50' cy='50' r='11' fill='%23F6F6F2'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..700&family=DM+Sans:opsz,wght@9..40,400..700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Filament shelf</h1>
+      <p id="summary" aria-live="polite">Loading the shelf</p>
+    </div>
+    <button type="button" class="primary" id="add">Add a spool</button>
+  </header>
+
+  <main>
+    <section class="tools" id="tools" aria-label="Filters" hidden>
+      <label class="search">Search
+        <input type="search" id="q" placeholder="Colour, brand, code, place">
+      </label>
+      <label>Material <select id="material"></select></label>
+      <label>Status
+        <select id="status">
+          <option value="">Not empty</option>
+          <option value="sealed">Sealed</option>
+          <option value="open">Open</option>
+          <option value="low">Running low</option>
+          <option value="empty">Empty</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <label>Sort by
+        <select id="sort">
+          <option value="colour">Colour</option>
+          <option value="left">Least left</option>
+          <option value="material">Material</option>
+          <option value="id">Number</option>
+        </select>
+      </label>
+      <div class="match">
+        <label>Find the closest to <input type="color" id="target" value="#3E9B5A"></label>
+        <button type="button" id="unmatch" hidden>Clear</button>
+      </div>
+    </section>
+
+    <ul id="shelf" class="shelf"></ul>
+    <div id="notice" class="notice" hidden></div>
+  </main>
+
+  <footer>
+    <p>Data: <a href="https://github.com/Paururo/filaments/blob/main/data/filaments.csv">filaments.csv</a>.
+      Code: <a href="https://github.com/Paururo/filaments">Paururo/filaments</a>.</p>
+  </footer>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form id="form" autocomplete="off">
+      <h2 id="dialog-title">Add a spool</h2>
+      <div class="fields">
+        <label>Brand <input name="brand" list="brands" required maxlength="60"></label>
+        <label>Material <input name="material" list="materials" required maxlength="60"></label>
+        <label>Colour name <input name="colour" list="colours" required maxlength="60"></label>
+        <label>Colour code <input name="code" maxlength="30"></label>
+        <label>Colour <input type="color" name="hex" value="#FFFFFF"></label>
+        <label>Status
+          <select name="status">
+            <option value="sealed">Sealed</option>
+            <option value="open">Open</option>
+            <option value="empty">Empty</option>
+          </select>
+        </label>
+        <label>Full spool (g) <input name="total_g" type="number" inputmode="numeric" min="0" max="99999" step="1" value="1000"></label>
+        <label>Left (g) <input name="left_g" type="number" inputmode="numeric" min="0" max="99999" step="1" placeholder="Not weighed"></label>
+        <label>Place <input name="location" maxlength="60"></label>
+        <label id="count-field">How many <input name="count" type="number" inputmode="numeric" min="1" max="20" step="1" value="1"></label>
+        <label class="wide">Notes <input name="notes" maxlength="200"></label>
+      </div>
+      <p class="error" id="error" role="alert" hidden></p>
+      <p class="hint">This opens GitHub with the change written. Press Create there and it is saved in about a minute. Only the owner can save changes.</p>
+      <div class="buttons">
+        <button type="button" id="remove" class="danger">Remove</button>
+        <span></span>
+        <button type="button" id="cancel">Cancel</button>
+        <button type="submit" class="primary" id="save">Continue on GitHub</button>
+      </div>
+      <datalist id="brands"></datalist>
+      <datalist id="materials"></datalist>
+      <datalist id="colours"></datalist>
+    </form>
+  </dialog>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>

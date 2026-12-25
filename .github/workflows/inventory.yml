@@ -1,0 +1,60 @@
+name: Inventory
+
+# The page opens an issue that holds one change as JSON. This workflow writes it
+# to data/filaments.csv and closes the issue. Issues from anyone but the owner of
+# the repository are ignored.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+  pages: write
+
+jobs:
+  apply:
+    if: >-
+      github.event.issue.user.login == github.repository_owner &&
+      startsWith(github.event.issue.title, '[filament]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Apply the change
+        id: apply
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Another change may land at the same time: start again from the latest file.
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+            if ! python3 scripts/apply_change.py > message.txt; then
+              gh issue comment "$ISSUE" --body "Not applied. $(cat message.txt)"
+              exit 1
+            fi
+            git add data/filaments.csv
+            if git diff --cached --quiet; then
+              echo "Nothing to change." > message.txt
+              exit 0
+            fi
+            git commit --quiet --file message.txt
+            if git push --quiet origin HEAD:main; then
+              exit 0
+            fi
+            sleep "$attempt"
+          done
+          exit 1
+
+      - name: Close the issue
+        run: gh issue close "$ISSUE" --comment "$(cat message.txt)"
+
+      - name: Rebuild the page
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
