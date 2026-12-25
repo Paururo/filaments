@@ -17,8 +17,8 @@ export function shapeOf(size, most = {}) {
   return { radius, hole, core, width, full: Math.max(core, radius - 0.075), coil: width - WALL * 2 - 0.012, key: [radius, hole, width, core].map(v => v.toFixed(4)).join(' ') };
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
-export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand)] });
-const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4 }; // the reels whose thread starts further out
+export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand, spool.material)] });
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5, rays: 0.5, glass: 0.54, five: 0.4, dots: 0.45 }; // the reels whose thread starts further out
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
 const TAU = Math.PI * 2;
@@ -142,6 +142,14 @@ function sideGeometry(style, detail, { radius, hole, core }) {
       p.absarc(Math.cos(a) * radius * 0.905, Math.sin(a) * radius * 0.905, 0.028, 0, TAU, true);
       shape.holes.push(p);
     }
+  } else if (style === 'dots') { // small holes in rows, but for where the label and the sticker are
+    const step = 0.068, reach = Math.floor(radius / step), corners = detail ? 12 : 6;
+    for (let i = -reach; i <= reach; i++) for (let k = -reach; k <= reach; k++) {
+      const x = i * step, y = k * step, r = Math.hypot(x, y), rim = Math.min(r - core - 0.02, radius - 0.07 - r);
+      if (rim < 0 || (x < 0 && Math.abs(y) < 0.15) || (y < 0 && Math.abs(x) < 0.36)) continue;
+      const dot = rim < 0.045 ? 0.0125 : 0.019;
+      shape.holes.push(new THREE.Path(Array.from({ length: corners }, (_, n) => new THREE.Vector2(x + Math.cos(-n / corners * TAU) * dot, y + Math.sin(-n / corners * TAU) * dot))));
+    }
   } else if (style === 'solid') { // a slot to see the thread, and holes to hold its end
     const half = 0.04, from = core + half, to = radius * 0.89 - half;
     if (to > from) shape.holes.push(slotPath(0, from, to, half));
@@ -200,7 +208,7 @@ function reelGeometry(style, side, detail, size = USUAL) {
     face.rotateY(s < 0 ? -Math.PI / 2 : Math.PI / 2);
     face.translate(s * (width / 2 - WALL / 2), 0, 0);
     parts.push(face);
-    if (!CARDBOARD.includes(style)) { // a raised lip round the edge
+    if (!PRINTED.includes(style)) { // a raised lip round the edge
       const lip = lathe([[0.07, 0.03], [0.015, 0.034], [0, 0.02], [0, -0.02], [0.015, -0.034], [0.07, -0.03]].map(([r, y]) => [radius - r, y]).reverse(), seg);
       lip.rotateZ(Math.PI / 2);
       lip.translate(s * (width / 2 - WALL / 2), 0, 0);
@@ -219,7 +227,7 @@ function reelGeometry(style, side, detail, size = USUAL) {
       rib.rotateX(k * Math.PI / 2 + Math.PI / 4);
       parts.push(rib);
     }
-  } else if (detail && !open && !CARDBOARD.includes(style) && core - hole > 0.08) { // ribs between the hub and the drum
+  } else if (detail && !open && !PRINTED.includes(style) && core - hole > 0.08) { // ribs between the hub and the drum
     for (let k = 0; k < 6; k++) {
       const rib = plain(new THREE.BoxGeometry(to - from - WALL, core - hole - 0.045, 0.022));
       rib.translate((from + to) / 2, (core + hole) / 2 + 0.0225, 0);
@@ -442,14 +450,15 @@ function threadMaterial(spool, bambu, turns) {
 
 /* ---------- reel styles and sticker ---------- */
 
-const CARDBOARD = ['paper', 'card', 'burst', 'four'];
-export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : 'black');
+const CARDBOARD = ['paper', 'card', 'burst', 'four'], PRINTED = [...CARDBOARD, 'dots'];
+export const reelStyle = (brand, material = '') => (/bambu/i.test(brand) ? (/^support/i.test(material) ? 'dots' : 'smoke') : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : /amazon/i.test(brand) ? 'rays' : /smartfil|smart materials/i.test(brand) ? 'glass' : /unbranded/i.test(brand) ? 'five' : /esun/i.test(brand) ? 'card' : /elegoo/i.test(brand) ? 'burst' : /overture/i.test(brand) ? 'four' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
     if (style === 'smoke') return new THREE.MeshPhysicalMaterial({ color: '#9AA5A8', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true, opacity: 0.32 });
     if (CARDBOARD.includes(style)) return new THREE.MeshStandardMaterial({ map: once('kraft', () => kraft()), roughness: 0.95 });
     if (style === 'glass') return new THREE.MeshPhysicalMaterial({ color: '#E3ECEA', roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.13 });
+    if (style === 'dots') return new THREE.MeshPhysicalMaterial({ color: '#B4BAB9', roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.5 });
     if (style === 'spikes') return new THREE.MeshStandardMaterial({ color: '#76736A', roughness: 0.62 }); // recycled, grey
     return new THREE.MeshPhysicalMaterial({ color: '#202326', roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.4 });
   });
@@ -600,13 +609,33 @@ function sectorTexture(spool, shape) {
   });
 }
 
+// Or a white label on the left, with the material and a scale.
+function pillTexture(spool, shape) {
+  return canvasTexture(1024, 1024, (ctx, w) => {
+    const c = w / 2, unit = w / 1.86 / shape.radius, font = '"Bricolage Grotesque", system-ui, sans-serif', ink = '#23282A';
+    const left = c - 0.915 * shape.radius * unit, right = c - (shape.core + 0.015) * unit, half = 0.115 * unit;
+    ctx.clearRect(0, 0, w, w);
+    ctx.fillStyle = '#F7F8F7'; roundRect(ctx, left, c - half, right - left, half * 2, half); ctx.fill();
+    ctx.strokeStyle = 'rgba(40,50,50,.35)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = ctx.strokeStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitText(ctx, spool.material, (left + right) / 2, c - half * 0.42, right - left - 56, 38, 700);
+    const y = c + half * 0.72;
+    for (let g = 200; g <= 800; g += 50) {
+      const x = c - coilRadius(g / 1000, shape) * unit, long = g % 200 === 0;
+      ctx.fillRect(x - 1, y - (long ? 20 : 11), 2, long ? 20 : 11);
+      if (long) { ctx.font = `600 16px ${font}`; ctx.fillText(`${g}g`, x, y - 31); }
+    }
+  });
+}
+
 const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry(w, h));
 
 /* ---------- a spool on the shelf ---------- */
 
 export class Spool3D {
   constructor(spool, bambu) {
-    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand), shape: shelfShape(spool) });
+    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand, spool.material), shape: shelfShape(spool) });
+    if (this.style === 'dots') this.part *= Math.min(1, spool.total_g / 1000); // a small amount on a reel for 1 kg
     const { shape } = this, { radius, core, width } = shape;
     this.group = new THREE.Group();   // stands on y = 0, turned as the shelf wants
     this.wheel = new THREE.Group();   // turns round its own axis
@@ -625,8 +654,8 @@ export class Spool3D {
     for (const m of [this.reel, this.coil]) { m.castShadow = true; m.receiveShadow = true; }
     this.coil.renderOrder = 1; this.reel.renderOrder = 2; this.sticker.renderOrder = 3;
     this.side.add(this.sticker);
-    if (CARDBOARD.includes(this.style)) {
-      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ({ card: labelTexture, burst: scaleTexture, four: sectorTexture }[this.style] ?? ringTexture)(spool, shape), roughness: 0.9, transparent: true }));
+    if (PRINTED.includes(this.style)) {
+      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ({ card: labelTexture, burst: scaleTexture, four: sectorTexture, dots: pillTexture }[this.style] ?? ringTexture)(spool, shape), roughness: 0.9, transparent: true }));
       this.print.position.x = -width / 2 - 0.003;
       this.print.scale.setScalar(radius);
       this.print.rotation.y = -Math.PI / 2;
