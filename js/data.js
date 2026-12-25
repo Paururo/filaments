@@ -166,7 +166,7 @@ export function finish(material, colour = '') {
   const text = `${material} ${colour}`.toLowerCase();
   const found = [
     ['matte', /matte|matt\b/], ['silk', /silk/], ['metal', /metal|steel|copper|bronze/],
-    ['sparkle', /sparkle|galaxy|glitter/], ['marble', /marble/], ['wood', /wood/], ['glow', /glow/],
+    ['sparkle', /sparkle|galaxy|glitter|stardust/], ['marble', /marble/], ['wood', /wood/], ['glow', /glow/],
     ['clear', /translucent|transparent|\bclear\b|frozen/], ['carbon', /-cf\b|-gf\b|carbon|glass fib/],
     ['foam', /aero|foam|lw-/], ['soft', /tpu|tpe|flex/], ['gloss', /petg|pctg|asa|abs/],
   ].find(([, pattern]) => pattern.test(text));

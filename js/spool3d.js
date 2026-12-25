@@ -13,11 +13,12 @@ const WALL = 0.045; // how thick each side is
 export function shapeOf(size, most = {}) {
   const [outer, inner, wide] = Object.entries(SIZES).map(([name, { usual }]) => Number(size[name]) || usual);
   const shrink = Math.min(1, (most.radius ?? Infinity) / (outer / 200), (most.width ?? Infinity) / (wide / 100));
-  const radius = outer / 200 * shrink, hole = Math.min(inner / 200 * shrink, radius * 0.8), width = wide / 100 * shrink, core = Math.max(radius * 0.42, hole + 0.04);
-  return { radius, hole, core, width, full: Math.max(core, radius - 0.075), coil: width - WALL * 2 - 0.012, key: [radius, hole, width].map(v => v.toFixed(4)).join(' ') };
+  const radius = outer / 200 * shrink, hole = Math.min(inner / 200 * shrink, radius * 0.8), width = wide / 100 * shrink, core = Math.max(radius * (most.core ?? 0.42), hole + 0.04);
+  return { radius, hole, core, width, full: Math.max(core, radius - 0.075), coil: width - WALL * 2 - 0.012, key: [radius, hole, width, core].map(v => v.toFixed(4)).join(' ') };
 }
 // The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
-export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85 });
+export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85, core: DRUMS[reelStyle(spool.brand)] });
+const DRUMS = { seven: 0.49, mesh: 0.49, spikes: 0.5 }; // the reels whose thread starts further out
 const USUAL = shapeOf({}), COIL = USUAL.coil;
 const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
 const TAU = Math.PI * 2;
@@ -45,11 +46,41 @@ function windowPath(middle, half, inner, outer, round) {
   return p;
 }
 
+// A straight slot that goes outwards.
+function slotPath(a, from, to, half) {
+  const p = new THREE.Path();
+  p.absarc(Math.cos(a) * to, Math.sin(a) * to, half, a + Math.PI / 2, a - Math.PI / 2, true);
+  p.absarc(Math.cos(a) * from, Math.sin(a) * from, half, a - Math.PI / 2, a - Math.PI * 1.5, true);
+  return p;
+}
+
+// A ring of teeth round the drum, and long spikes from it to the edge. There are none under the sticker.
+function spikes({ radius, core }) {
+  const position = [], teeth = 44, high = 0.017, z = WALL / 2 - 0.001;
+  const add = (a, from, middle, to, half) => {
+    const c = Math.cos(a), s = Math.sin(a), at = (r, side, up) => [c * r - s * side, s * r + c * side, z + up];
+    const top = at(middle, 0, high), round = [at(from, 0, 0), at(middle, -half, 0), at(to, 0, 0), at(middle, half, 0)];
+    round.forEach((p, i) => position.push(...p, ...round[(i + 1) % 4], ...top));
+  };
+  const rim = Math.min(core + 0.14, radius - 0.12), end = radius - 0.11;
+  for (let k = 0; k < teeth; k++) {
+    const a = (k + 0.5) / teeth * TAU - Math.PI / 2, off = Math.abs(((k + 0.5) / teeth + 0.5) % 1 - 0.5) * TAU;
+    if (off < 0.5) continue;
+    add(a, core + 0.012, core + 0.085, rim, core * 0.068);
+    if (k % 2 && end > rim + 0.08) add(a, rim - 0.02, rim + 0.01, end, core * 0.06);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(position.length / 3 * 2), 2));
+  g.computeVertexNormals();
+  return g;
+}
+
 function sideGeometry(style, detail, { radius, hole, core }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, radius - 0.012, 0, TAU, false);
   const middle = new THREE.Path();
-  middle.absarc(0, 0, hole, 0, TAU, true);
+  middle.absarc(0, 0, style === 'seven' ? core - 0.03 : hole, 0, TAU, true);
   shape.holes.push(middle);
   if (style === 'paper') {
     for (let k = 0; k < 2; k++) {
@@ -57,16 +88,40 @@ function sideGeometry(style, detail, { radius, hole, core }) {
       p.absarc(Math.cos(a) * 0.62 * radius, Math.sin(a) * 0.62 * radius, 0.05, 0, TAU, true);
       shape.holes.push(p);
     }
+  } else if (style === 'solid') { // a slot to see the thread, and holes to hold its end
+    const half = 0.04, from = core + half, to = radius * 0.89 - half;
+    if (to > from) shape.holes.push(slotPath(0, from, to, half));
+    for (const degrees of [87, 110, 173, 196, 264, 289]) {
+      const p = new THREE.Path(), a = degrees * Math.PI / 180;
+      p.absarc(Math.cos(a) * radius * 0.89, Math.sin(a) * radius * 0.89, 0.024, 0, TAU, true);
+      shape.holes.push(p);
+    }
+  } else if (style === 'seven') { // seven windows, and small ones at the edge to hold the end
+    const from = core + 0.05, to = radius - 0.125, round = Math.min(0.07, (to - from) / 3);
+    if (round > 0.03) for (let k = 1; k < 8; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 4, 0.33, from, to, round));
+    for (const degrees of [79, 101, 259, 281]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.045, radius - 0.105, radius - 0.08, 0.01));
+  } else if (style === 'spikes') { // closed, but for two openings between the hub and the drum
+    for (const [degrees, half] of [[195, 0.68], [-22, 0.56]]) shape.holes.push(windowPath(degrees * Math.PI / 180, half, hole + 0.02, core - 0.03, 0.02));
+  } else if (style === 'mesh') { // small holes all over, short slots round the drum, and a long one to see how much is left
+    const step = 0.072, dot = 0.0235, corners = detail ? 12 : 6, reach = Math.ceil(radius / step);
+    const bands = [[hole + 0.035, core - 0.02, -15, 215], [core + 0.12, radius - 0.075, 44, 236]].map(([from, to, a0, a1]) => [from + dot, to - dot, a0, a1]);
+    for (let row = -reach * 2; row <= reach * 2; row++) for (let k = -reach; k <= reach; k++) {
+      const x = (k + (row & 1) / 2) * step, y = row * step * Math.sqrt(3) / 2, r = Math.hypot(x, y), a = Math.atan2(y, x) * 180 / Math.PI, turn = a < -90 ? a + 360 : a;
+      if (!bands.some(([from, to, a0, a1]) => r > from && r < to && turn > a0 && turn < a1)) continue;
+      shape.holes.push(new THREE.Path(Array.from({ length: corners }, (_, i) => new THREE.Vector2(x + Math.cos(-i / corners * TAU) * dot, y + Math.sin(-i / corners * TAU) * dot))));
+    }
+    for (const degrees of [48, 107, 155, 207]) shape.holes.push(windowPath(degrees * Math.PI / 180, 0.19, core + 0.035, core + 0.056, 0.008));
+    if (radius * 0.87 > core + 0.12) shape.holes.push(slotPath(-52 * Math.PI / 180, core + 0.07, radius * 0.87, 0.034));
   } else {
     // five windows; the sixth sector stays solid, for the sticker
     const from = core + 0.08, to = radius - 0.155, round = Math.min(0.07, (to - from) / 3);
     if (round > 0.03) for (let k = 1; k < 6; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 3, 0.4, from, to, round));
   }
   const g = new THREE.ExtrudeGeometry(shape, {
-    depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : 36,
+    depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : style === 'seven' ? 20 : 36,
   });
   g.translate(0, 0, -(WALL - 0.02) / 2);
-  return plain(g);
+  return style === 'spikes' ? mergeGeometries([plain(g), spikes({ radius, core })]) : plain(g);
 }
 
 function lathe(points, segments) {
@@ -88,11 +143,19 @@ function reelGeometry(style, side, detail, size = USUAL) {
       parts.push(lip);
     }
   }
-  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], tube = Math.min(0.055, (core - hole) / 2);
+  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], open = style === 'seven' || style === 'spikes', tube = open ? 0.016 : Math.min(0.055, (core - hole) / 2);
+  const start = open ? core - 0.03 : hole + tube - 0.005, wall = open ? 0 : WALL; // `open`: a gap between the hub and the drum
   const hub = lathe([[hole, from], [hole + tube, from], [hole + tube, to], [hole, to], [hole, from]].reverse(), seg);
-  const drum = lathe([[hole + tube - 0.005, from + (side > 0 ? 0 : WALL)], [core - 0.012, from + (side > 0 ? 0 : WALL)], [core - 0.012, to - (side < 0 ? 0 : WALL)], [hole + tube - 0.005, to - (side < 0 ? 0 : WALL)]].reverse(), seg);
+  const drum = lathe([[start, from + (side > 0 ? 0 : wall)], [core - 0.012, from + (side > 0 ? 0 : wall)], [core - 0.012, to - (side < 0 ? 0 : wall)], [start, to - (side < 0 ? 0 : wall)]].reverse(), seg);
   for (const g of [hub, drum]) { g.rotateZ(Math.PI / 2); parts.push(g); }
-  if (detail && style !== 'paper' && core - hole > 0.08) { // ribs between the hub and the drum
+  if (style === 'seven' && start > hole + tube) {
+    for (let k = 0; k < 4; k++) {
+      const rib = plain(new THREE.BoxGeometry(to - from - (side ? 0.012 : 0.024), start - hole - tube + 0.012, 0.016));
+      rib.translate((from + to) / 2 + side * -0.006, (start + hole + tube) / 2, 0);
+      rib.rotateX(k * Math.PI / 2 + Math.PI / 4);
+      parts.push(rib);
+    }
+  } else if (detail && !open && style !== 'paper' && core - hole > 0.08) { // ribs between the hub and the drum
     for (let k = 0; k < 6; k++) {
       const rib = plain(new THREE.BoxGeometry(to - from - WALL, core - hole - 0.045, 0.022));
       rib.translate((from + to) / 2, (core + hole) / 2 + 0.0225, 0);
@@ -107,7 +170,8 @@ function reelGeometry(style, side, detail, size = USUAL) {
 
 // Unit coil: radius 1, axis along x. It is scaled to the amount that is left, and `core` is its
 // hole: the thread must not be seen through the one of the reel.
-function coilGeometry({ core, radius = 1, width = COIL }) {
+// `layers` is how many turns there are from the hole to the edge.
+function coilGeometry({ core, radius = 1, width = COIL, layers = TURNS }) {
   const around = new THREE.CylinderGeometry(radius, radius, width, 64, 1, true);
   around.rotateZ(Math.PI / 2);
   const parts = [plain(around)];
@@ -115,7 +179,7 @@ function coilGeometry({ core, radius = 1, width = COIL }) {
     const face = new THREE.RingGeometry(core, radius, 64, 1), p = face.attributes.position, uv = face.attributes.uv;
     for (let i = 0; i < p.count; i++) {
       const row = Math.floor(i / 65), k = i % 65; // by index, so the last segment does not wrap backwards
-      uv.setXY(i, k / 64, row);
+      uv.setXY(i, k / 64, row * layers / TURNS);
     }
     face.rotateY(s * Math.PI / 2);
     face.translate(s * width / 2, 0, 0);
@@ -126,8 +190,9 @@ function coilGeometry({ core, radius = 1, width = COIL }) {
 
 // The thread itself, turn by turn, for the spool that is looked at from close by.
 // Two layers: a full one, and on top of it a last one that stops half way.
+const turnsIn = wide => Math.max(6, Math.round(TURNS * wide / COIL));
 function threadGeometry(radius, seed, wide) {
-  const turns = Math.max(6, Math.round(TURNS * wide / COIL)), pitch = wide / turns, thick = pitch / 2 * 0.98, round = 7;
+  const turns = turnsIn(wide), pitch = wide / turns, thick = pitch / 2 * 0.98, round = 7;
   const position = [], normal = [], uv = [], index = [];
   const tube = (point, count, vOf) => {
     const start = position.length / 3;
@@ -184,6 +249,10 @@ export function along(list, t) {
   return lerp3(list[i], list[(i + 1) % n], THREE.MathUtils.smoothstep(x - i, 0.1, 0.9));
 }
 
+// Three colours side by side in the thread, which twists once per lap: from each side of the
+// spool only two of them are seen. `t` goes round the thread, from 0 to 1.
+const facing = (list, t) => list[Math.floor((t % 1 + 1) % 1 * list.length)];
+
 /* ---------- materials ---------- */
 
 const shared = new Map();
@@ -226,7 +295,7 @@ function speckled(kind) {
 export function blendOf(spool, bambu) {
   if (hexes(spool).length < 2) return null;
   return bambu?.colours.find(c => c.code === spool.code && c.material === spool.material)?.blend
-    ?? (/silk/i.test(spool.material) && hexes(spool).length === 2 ? 'split' : 'gradient');
+    ?? (/silk/i.test(spool.material) && hexes(spool).length < 4 ? 'split' : 'gradient');
 }
 
 // `solid` is for printed pieces and for the thread modelled turn by turn, which
@@ -238,7 +307,8 @@ export function plasticMaterial(spool, { bambu, solid = false, layers = false } 
   let map = null;
   if (!solid) {
     map = ['marble', 'wood', 'carbon'].includes(look) ? speckled(look) : grey();
-    if (blend === 'split') map = windingColours((u, v, across) => (across > 0 ? list[0] : list[1]), 8);
+    if (blend === 'split') map = list.length === 2 ? windingColours((u, v, across) => (across > 0 ? list[0] : list[1]), 8)
+      : windingColours((u, v, across) => facing(list, Math.asin(across) / TAU + u));
     if (blend === 'gradient') map = windingColours((u, v, across, turn) => along(list, (turn + u) / TURNS), 64);
     material.normalMap = windingNormals();
     material.normalScale.set(0.9, 0.9);
@@ -285,10 +355,16 @@ function layerLines(material, list) {
 }
 
 // For the thread that is modelled turn by turn: v goes along it and u round it.
-function threadMaterial(spool, bambu) {
+function threadMaterial(spool, bambu, turns) {
   const material = plasticMaterial(spool, { bambu, solid: true }), list = hexes(spool), blend = blendOf(spool, bambu);
   if (!blend) return material;
   material.color.setScalar(1);
+  if (blend === 'split' && list.length > 2) {
+    material.map = canvasTexture(48, 2048, (ctx, w, h) => {
+      for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x++) { ctx.fillStyle = facing(list, x / w + (1 - y / h) * turns); ctx.fillRect(x, y, 1, 2); }
+    });
+    return material;
+  }
   material.map = canvasTexture(16, 512, (ctx, w, h) => {
     if (blend === 'split') { ctx.fillStyle = list[1]; ctx.fillRect(0, 0, w, h); ctx.fillStyle = list[0]; ctx.fillRect(0, 0, w / 2, h); return; }
     const rgb = list.map(linear), c = new THREE.Color();
@@ -299,12 +375,13 @@ function threadMaterial(spool, bambu) {
 
 /* ---------- reel styles and sticker ---------- */
 
-export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : 'black');
+export const reelStyle = brand => (/bambu/i.test(brand) ? 'smoke' : /polymaker|polyterra|prusa/i.test(brand) ? 'paper' : /giantarm/i.test(brand) ? 'solid' : /iboss/i.test(brand) ? 'seven' : /3dfils/i.test(brand) ? 'mesh' : /winkle/i.test(brand) ? 'spikes' : 'black');
 
 function reelMaterial(style) {
   return once(`reel ${style}`, () => {
     if (style === 'smoke') return new THREE.MeshPhysicalMaterial({ color: '#9AA5A8', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12, transparent: true, opacity: 0.32 });
     if (style === 'paper') return new THREE.MeshStandardMaterial({ map: once('kraft', () => kraft()), roughness: 0.95 });
+    if (style === 'spikes') return new THREE.MeshStandardMaterial({ color: '#76736A', roughness: 0.62 }); // recycled, grey
     return new THREE.MeshPhysicalMaterial({ color: '#202326', roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.4 });
   });
 }
@@ -403,7 +480,8 @@ export class Spool3D {
   // As much thread as there is left.
   wind() {
     const { core, coil } = this.shape, r = coilRadius(this.part, this.shape), hole = Math.min(0.98, Math.ceil(core / r * 50) / 50);
-    this.coil.geometry = once(`coil ${coil.toFixed(3)} ${hole}`, () => coilGeometry({ core: hole, width: coil }));
+    const layers = THREE.MathUtils.clamp(Math.round((r - core) / 0.0175), 1, TURNS); // the thread is 1.75 mm thick
+    this.coil.geometry = once(`coil ${coil.toFixed(3)} ${hole} ${layers}`, () => coilGeometry({ core: hole, width: coil, layers }));
     this.coil.scale.set(1, r, r);
   }
 
@@ -435,7 +513,7 @@ export class Spool3D {
       return m;
     });
     const { core: drum, coil: wide } = this.shape, r = coilRadius(this.part, this.shape), full = this.part > 0.02;
-    this.thread = new THREE.Mesh(full ? threadGeometry(r, 0.35 + (this.part * 7.3 % 1) * 0.5, wide) : new THREE.BufferGeometry(), threadMaterial(this.spool, this.bambu));
+    this.thread = new THREE.Mesh(full ? threadGeometry(r, 0.35 + (this.part * 7.3 % 1) * 0.5, wide) : new THREE.BufferGeometry(), threadMaterial(this.spool, this.bambu, turnsIn(wide)));
     this.thread.castShadow = this.thread.receiveShadow = true;
     this.thread.material.emissiveIntensity = this.thread.material.userData.look === 'glow' ? this.dusk ?? 0 : this.thread.material.emissiveIntensity;
     const core = new THREE.Mesh(once(`core ${this.shape.key}`, () => {

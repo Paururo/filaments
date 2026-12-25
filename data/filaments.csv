@@ -1,2 +1,6 @@
 id,brand,material,colour,code,hex,total_g,left_g,outer_mm,inner_mm,width_mm,status,location,added,notes
 F001,DEEPLEE,PLA Pro,Turquoise,,#12CBD6,1000,270,197,72,60,open,,2026-12-25,Colour and grams are estimated from photos. Sold on Amazon: https://www.amazon.es/dp/B0F1Y8BHDC
+F002,GIANTARM,PLA Silk,Red,,#DA1424,500,420,166,50,55,open,,2026-12-25,"The label says PLA, but it shines like silk. Colour and grams are estimated from photos"
+F003,iBOSS,PLA+ Silk,Red Gold Purple,,#B0493F #FEBD59 #9D4BB0,1000,550,200,60,61,open,,2026-12-25,Three colours side by side in the thread. Colours and grams are estimated from photos. Listed on Amazon Australia: https://www.amazon.com.au/dp/B0D9NPW187
+F004,3DFILS,PLA 850,Yellow,,#F9D903,1000,420,200,55,61,open,,2026-12-25,"esFil PLA 850, reference F0375SSYE11. Colour estimated from photos, and grams from the marks on the spool. Sold on Amazon: https://www.amazon.es/dp/B086H5CC6Y"
+F005,Winkle,PLA HD,Black Stardust,,#29292B,1000,140,200,55,61,open,,2026-12-25,"The label says Negro con partículas Stardust. Colour and grams are estimated from photos. Sold on Amazon: https://www.amazon.es/dp/B0B2X6L99M"
