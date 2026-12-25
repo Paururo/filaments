@@ -1,6 +1,6 @@
 // The card of one spool: what is left of it, where it is, and what goes well with it.
-import { goesWith, hexes, isLow, left, loadedIn, PRINTERS, weighed } from '../data.js';
-import { button, day, h, iconButton, reelButton, threadOf, tint } from '../dom.js';
+import { fit, goesWith, hexes, isLow, left, loadedIn, PRINTERS, weighed } from '../data.js';
+import { button, day, h, icon, iconButton, reelButton, threadOf, tint } from '../dom.js';
 
 export function spoolCard(app, id) {
   const { store, world } = app, s = store.list.find(o => o.id === id);
@@ -35,15 +35,25 @@ export function spoolCard(app, id) {
     return node;
   }
 
+  // Its measures, and in which AMS it fits.
+  const size = [[s.outer_mm, 'outside'], [s.inner_mm, 'inside'], [s.width_mm, 'wide']].filter(([mm]) => mm).map(([mm, where]) => `${mm}\u00a0mm\u00a0${where}`).join(', ');
+  function fits() {
+    const known = fit(s).filter(f => f.verdict === 'yes' || f.verdict === 'no');
+    return known.length > 0 && known.map(({ printer, verdict }) => h('span', { class: `fits ${verdict}` }, icon(verdict === 'yes' ? 'check' : 'close'), h('span', { class: 'hidden' }, verdict === 'yes' ? 'yes, ' : 'no, '), PRINTERS[printer]));
+  }
+
   function facts() {
     const slot = loadedIn(s);
     return h('section', {}, h('dl', { class: 'facts' }, [
       ['State', s.status[0].toUpperCase() + s.status.slice(1)],
       ['Place', slot ? `${slot.printer}, ${PRINTERS[slot.printer]} slot ${slot.slot}` : s.location || (s.status !== 'empty' && 'On the shelf')],
       ['Colour', hexes(s).join(' ')],
+      ['Size', size],
+      ['Fits in', size && fits()],
       ['Added', s.added && day(s.added)],
       ['Notes', s.notes],
-    ].filter(([, value]) => value).map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))));
+    ].filter(([, value]) => value).map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
+      size && button('See the limits', { name: 'fit', onclick: () => app.go('fit', { spool: s }), 'data-key': 'fit' }));
   }
 
   function friends() {

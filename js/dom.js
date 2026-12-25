@@ -26,6 +26,8 @@ const ICONS = {
   apart: '<circle cx="4.4" cy="10" r="2.4"/><circle cx="15.6" cy="10" r="2.4"/><path d="M8.6 5.5h2.8v9H8.6z"/>',
   photo: '<path d="M2.5 5.5h3.8l1.2-2h5l1.2 2h3.8v11h-15z"/><circle cx="10" cy="10.7" r="3"/>',
   check: '<path d="m3.5 10.5 4.2 4.2 8.8-9.2"/>',
+  ask: '<path d="M7 7.2a3 3 0 1 1 4.4 2.7c-1 .5-1.4 1-1.4 2.2M10 15.6h.01"/>',
+  fit: '<circle cx="10" cy="10" r="5.2"/><circle cx="10" cy="10" r="1.4"/><path d="M1.8 4.2v11.6M18.2 4.2v11.6"/>',
 };
 
 export function icon(name) {

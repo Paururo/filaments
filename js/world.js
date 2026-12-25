@@ -3,16 +3,20 @@
 import * as THREE from 'three';
 import { calm, ease, Stage } from './stage.js';
 import { Workshop } from './workshop.js';
-import { plasticMaterial, RADIUS, Spool3D } from './spool3d.js';
+import { plasticMaterial, RADIUS, Sample, Spool3D } from './spool3d.js';
 import { A1, X1C } from './printers.js';
 import { partNames, pieceParts, toolPath } from './pieces.js';
-import { hexes, lab, loads, palettes } from './data.js';
+import { hexes, lab, loads, palettes, SIZES } from './data.js';
 
 const { lerp, smoothstep, clamp } = THREE.MathUtils;
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Y = V3(0, 1, 0);
 const turnY = angle => new THREE.Quaternion().setFromAxisAngle(Y, angle);
 const euler = (x, y, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
+
+// Trying whether a spool fits: the slot of each AMS that is seen best, and a colour for each answer.
+const TRIED = { X1C: 3, A1: 0 };
+const VERDICT = { yes: '#2E9E5B', no: '#D2452B', maybe: '#E0A52E', '': '#C9CCC5' };
 
 export class World {
   constructor(canvas, { bambu, onPick, onHover }) {
@@ -42,10 +46,10 @@ export class World {
     this.insets = insets;
     this.stage.resize();
     if (!this.list) return;
-    if (this.furnish()) this.arrange(this.list, { now: true });
+    if (this.furnish()) { this.arrange(this.list, { now: true }); if (this.mode === 'fit') this.tryFit(...this.tried, { now: true }); }
     this.setHome();
     this.found &&= this.closeUp();
-    this.stage.view = this.mode === 'print' ? this.printView(this.job.printer) : this.found ?? this.stage.home;
+    this.stage.view = this.view();
     if (this.held) this.held.insets = front;
     this.pose();
   }
@@ -66,11 +70,13 @@ export class World {
     if (!same || this.framed !== JSON.stringify(insets)) this.reframe(ms);
   }
 
-  // Looks at the whole shelf, at what a search found, or at the printer that works.
+  // Looks at the whole shelf, at what a search found, or at the printers if they are busy.
+  view() { return this.mode === 'print' ? this.printView(this.job.printer) : this.mode === 'fit' ? this.fitView() : this.found ?? this.stage.home; }
+
   reframe(ms = 700) {
     this.setHome();
     if (this.found) this.found = this.closeUp();
-    return this.stage.fly(this.mode === 'print' ? this.printView(this.job.printer) : this.found ?? this.stage.home, ms);
+    return this.stage.fly(this.view(), ms);
   }
 
   furnish() {
@@ -263,7 +269,7 @@ export class World {
   }
 
   point(x, y) {
-    if (this.held || this.mode === 'print') { this.hover(null); return; }
+    if (this.held || this.mode === 'print' || this.mode === 'fit') { this.hover(null); return; }
     this.pointing = x === null ? null : [x, y];
     if (this.waiting) return;
     this.waiting = requestAnimationFrame(() => {
@@ -301,7 +307,7 @@ export class World {
   }
 
   tap(x, y) {
-    if (this.held || this.mode === 'print') return this.onPick(this.held ? { kind: 'outside', inside: this.touchesHeld(x, y) } : null);
+    if (this.held || this.mode === 'print' || this.mode === 'fit') return this.onPick(this.held ? { kind: 'outside', inside: this.touchesHeld(x, y) } : null);
     const what = this.under(x, y);
     this.onPick(what && { ...what, page: [x, y] });
   }
@@ -527,7 +533,7 @@ export class World {
       stage.fly(this.printView(name), 1100);
       stage.tween(900, t => { printer.openDoor(t); }, { delay: 350, key: `door ${name}` });
       this.pieceTurn = 0.35;
-      stage.grip = { move: dx => { this.pieceTurn += dx * 0.01; this.turnPiece(); }, zoom: f => { const g = stage.goal; g.distance = clamp(g.distance / f, stage.home.distance * 0.18, stage.home.distance); stage.wake(); }, end: () => {} };
+      stage.grip = { move: dx => { this.pieceTurn += dx * 0.01; this.turnPiece(); }, zoom: f => this.nearer(f), end: () => {} };
     }
     // the new piece grows from the bed and the old one, if there is one, is eaten from below
     const old = printer.piece, same = before && !moved && !again && before.kind === kind && old, piece = this.makePiece(kind, spools);
@@ -569,6 +575,67 @@ export class World {
     if (piece) { const from = piece.scale.x; this.stage.tween(350, t => piece.scale.setScalar(Math.max(0.001, from * (1 - t))), {}).then(() => this.drop(piece)); }
     this.stage.tween(700, t => printer.openDoor(1 - t), { key: `door ${job.printer}` });
     for (const actor of this.actors.values()) { const seat = this.seated.get(actor.id); if (seat?.printer === job.printer && !this.job?.using.includes(actor.id)) this.move(actor, seat, { ms: 500, arc: 0 }); }
+  }
+
+  nearer(f) { const { goal, home } = this.stage; goal.distance = clamp(goal.distance / f, home.distance * 0.18, home.distance); this.stage.wake(); }
+
+  /* ---------- a spool of any size ---------- */
+
+  fitView() {
+    const { X1C: a, A1: b } = this.printers, box = a.frame.translate(a.group.position).union(b.frame.translate(b.group.position));
+    box.max.z = 4;
+    box.min.y = -0.35; // a bit of the bench, where the spools wait
+    return this.stage.fit(box, { polar: 1.41, free: this.insets });
+  }
+
+  // A spool of this size goes into the AMS of each printer if it fits there. If not, it waits on the bench.
+  tryFit(size, verdicts, { now = false } = {}) {
+    const { stage } = this, [outer, inner, width] = Object.entries(SIZES).map(([name, { usual }]) => Number(size[name]) || usual);
+    this.tried = [size, verdicts];
+    if (this.mode !== 'fit') {
+      this.mode = 'fit';
+      this.hover(null);
+      this.samples = new Map();
+      this.sampleTurn = 0;
+      stage.grip = { move: dx => { this.sampleTurn += dx * 0.01; this.turnSamples(); }, zoom: f => this.nearer(f), end: () => {} };
+      stage.fly(this.fitView(), 1100);
+    }
+    for (const [name, printer] of Object.entries(this.printers)) {
+      const verdict = verdicts[name], fits = verdict === 'yes', slot = TRIED[name], at = printer.group.position, measures = `${outer} ${inner} ${width}`;
+      let sample = this.samples.get(name);
+      const fresh = !sample;
+      if (fresh) { this.samples.set(name, sample = Object.assign(new Sample(), { inside: 0 })); stage.room.scene.add(sample.group); }
+      const { group } = sample, resized = sample.measures !== measures;
+      if (resized) { sample.measures = measures; sample.shape(outer, inner, width); }
+      sample.paint(VERDICT[verdict]);
+      // the AMS holds a spool from below, and the AMS lite by its hole
+      const seat = printer.seat(slot).position.add(at).add(V3(0, name === 'X1C' ? sample.radius : RADIUS, 0));
+      const bench = V3(at.x + (name === 'X1C' ? 0.25 : 1.65), sample.radius, at.z + (name === 'X1C' ? 2.95 : 2.55));
+      const from = fresh ? bench : group.position.clone(), to = fits ? seat : bench, was = sample.inside, far = Math.min(1, from.distanceTo(to) / 2);
+      stage.tween(now ? 0 : far > 0.1 ? 1000 : 300, t => {
+        const bump = Math.sin(Math.PI * t) * far;
+        group.position.lerpVectors(from, to, t).add(V3(0, bump * 0.8, bump * (name === 'X1C' ? 2.6 : 1)));
+        group.scale.setScalar(fresh ? Math.max(0.001, t) : resized ? 1 - 0.06 * Math.sin(Math.PI * t) : 1);
+        sample.inside = lerp(was, fits ? 1 : 0, t);
+        this.turnSamples();
+      }, { key: `sample ${name}`, delay: now ? 0 : fresh ? 500 : 0 });
+      // the spool that was in that slot makes room for it
+      for (const [id, place] of this.seated) if (place.printer === name && place.slot === slot) this.move(this.actors.get(id), { ...place, scale: fits ? 0.001 : 1 }, { ms: now ? 0 : 350, arc: 0 });
+      const colours = this.lastSeats[name].map(s => s && hexes(s)[0]);
+      if (fits) colours[slot] = VERDICT.yes;
+      printer.setLamps(colours);
+      printer.say({ title: { yes: 'It fits', no: 'Does not fit', maybe: 'Check it', '': 'Ready' }[verdict], note: `Slot ${slot + 1}`, colours: verdict ? [VERDICT[verdict]] : [] });
+    }
+    stage.changed();
+  }
+
+  // On the bench they turn to the viewer, and inside an AMS they roll.
+  turnSamples() {
+    for (const { group, wheel, inside } of this.samples.values()) {
+      group.rotation.y = (1.12 + this.sampleTurn) * (1 - inside);
+      wheel.rotation.x = this.sampleTurn * inside;
+    }
+    this.stage.changed();
   }
 
   /* ---------- the map of colours ---------- */
@@ -712,6 +779,15 @@ export class World {
       for (const actor of this.actors.values()) if (actor.away) { actor.away = false; if (actor.obj.bag) actor.obj.bag.mesh.visible = true; this.move(actor, actor.home, { ms: 900, arc: 2.4, lift: 0.4 }); }
       this.stopPrinter(job);
       this.printers[job.printer].rest();
+      this.showLoads();
+      return this.reframe(1000);
+    }
+    if (this.mode === 'fit') {
+      const { stage } = this;
+      this.mode = 'shelf';
+      stage.grip = null;
+      for (const [name, sample] of this.samples) { const from = sample.group.scale.x; stage.tween(400, t => sample.group.scale.setScalar(Math.max(0.001, from * (1 - t))), { key: `sample ${name}` }).then(() => sample.dispose()); }
+      for (const [id, place] of this.seated) if (this.actors.get(id).obj.group.scale.x !== 1) this.move(this.actors.get(id), place, { ms: 500, arc: 0 });
       this.showLoads();
       return this.reframe(1000);
     }

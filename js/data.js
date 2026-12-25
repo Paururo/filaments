@@ -2,7 +2,7 @@
 // the tests can run it on its own.
 
 export const FIELDS = ['id', 'brand', 'material', 'colour', 'code', 'hex', 'total_g', 'left_g',
-  'status', 'location', 'added', 'notes'];
+  'outer_mm', 'inner_mm', 'width_mm', 'status', 'location', 'added', 'notes'];
 export const STATUSES = ['sealed', 'open', 'empty'];
 export const LOW = 150; // grams left from which a spool counts as running low
 
@@ -30,6 +30,13 @@ function cut(text) {
 }
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+// A number as people write it: 1000, 1000 g or 649,6. Blank text gives null, and other text NaN.
+function amountIn(text, unit) {
+  const digits = text.trim().replace(new RegExp(`\\s*${unit}$`, 'i'), '').replace(',', '.');
+  if (!digits) return null;
+  return /^\d{1,5}(\.\d+)?$/.test(digits) ? Number(digits) : NaN;
+}
 
 // Reads the list, and says what is wrong in it. The page shows as much as it can of a list with
 // mistakes, and the check that runs on every commit does not let them pass.
@@ -74,10 +81,16 @@ export function readList(text, bambu) {
     }
 
     for (const name of ['total_g', 'left_g']) {
-      const grams = s[name].replace(/\s*g$/i, '').replace(',', '.');
-      if (/^\d{0,5}(\.\d+)?$/.test(grams)) s[name] = grams && String(Math.round(Number(grams)));
-      else { wrong(`${name} must be a number of grams.`); s[name] = ''; }
+      const grams = amountIn(s[name], 'g');
+      if (Number.isNaN(grams)) wrong(`${name} must be a number of grams.`);
+      s[name] = grams === null || Number.isNaN(grams) ? '' : String(Math.round(grams));
     }
+    for (const name of Object.keys(SIZES)) {
+      const mm = millimetres(name, s[name]);
+      if (Number.isNaN(mm)) wrong(`${name} must be in millimetres, like ${SIZES[name].usual}.`);
+      s[name] = mm ? String(mm) : '';
+    }
+    if (s.outer_mm && Number(s.inner_mm) >= Number(s.outer_mm)) { wrong('The inner diameter must be smaller than the outer one.'); s.inner_mm = ''; }
     if (s.status === 'empty') Object.assign(s, { left_g: '0', location: '' });
     if (s.status === 'sealed') s.left_g ||= s.total_g;
     if (s.total_g && Number(s.left_g) > Number(s.total_g)) wrong(`There are ${s.left_g} g left, and a full spool has ${s.total_g} g.`);
@@ -86,6 +99,48 @@ export function readList(text, bambu) {
     if (s.id && !twin) list.push(s);
   }
   return { list, problems };
+}
+
+/* ---------- the size of a spool ---------- */
+
+// What is measured, in millimetres: the numbers that make sense, and the usual one.
+export const SIZES = {
+  outer_mm: { name: 'Outer diameter', least: 60, most: 400, usual: 200 },
+  inner_mm: { name: 'Inner diameter', least: 10, most: 150, usual: 55 },
+  width_mm: { name: 'Width', least: 15, most: 200, usual: 67 },
+};
+
+// One measure as it was written. Blank text gives null, and what makes no sense, like centimetres, NaN.
+export function millimetres(name, text) {
+  const mm = amountIn(text, 'mm'), { least, most } = SIZES[name];
+  return mm === null || (mm >= least && mm <= most) ? mm && Math.round(mm * 10) / 10 : NaN;
+}
+
+// What fits in the AMS of each printer, in millimetres, as Bambu Lab says.
+export const LIMITS = {
+  X1C: { source: 'https://wiki.bambulab.com/en/knowledge-sharing/notes-AMS', outer_mm: [197, 202], width_mm: [50, 68] },
+  A1: { source: 'https://wiki.bambulab.com/en/ams-lite/manual/faq', inner_mm: [53, 58], width_mm: [40, 68] },
+};
+
+// Whether a spool of this size fits in each AMS: 'yes', 'no', 'maybe', or '' if a measure is missing.
+// `off` is how much a measure is over the limit, or under it if it is negative.
+export function fit(size) {
+  return Object.entries(LIMITS).map(([printer, { source, ...limits }]) => {
+    const checks = Object.entries(limits).map(([name, [least, most]]) => {
+      const value = size[name] ? Number(size[name]) : null;
+      const off = value === null ? 0 : value < least ? value - least : Math.max(0, value - most);
+      return { name, least, most, value, off: Math.round(off * 10) / 10 };
+    });
+    const wrong = checks.filter(c => c.off), blank = checks.some(c => c.value === null);
+    const huge = Number(size.outer_mm) > LIMITS.X1C.outer_mm[1]; // the AMS lite has no limit for this
+    return {
+      printer, checks, source, huge,
+      verdict: wrong.length ? 'no' : blank ? '' : huge ? 'maybe' : 'yes',
+      tight: !wrong.length && checks.some(c => c.value !== null && Math.min(c.value - c.least, c.most - c.value) < 1),
+      // plastic can be added round the spool or inside the hole, and not taken away
+      adapter: wrong.length > 0 && wrong.every(c => (c.name === 'inner_mm' ? c.off > 0 : c.off < 0)),
+    };
+  });
 }
 
 /* ---------- a spool ---------- */
@@ -227,7 +282,7 @@ export function filterSpools(list, { text = '', material = '', status = '', gram
     if (status === 'low' && !isLow(s)) return false;
     if (STATUSES.includes(status) && s.status !== status) return false;
     if (grams && !(weighed(s) && left(s) >= grams)) return false;
-    const all = `${Object.values(s).join(' ')} ${hexes(s).map(hueName).join(' ')}`.toLowerCase();
+    const all = `${FIELDS.filter(name => !SIZES[name]).map(name => s[name]).join(' ')} ${hexes(s).map(hueName).join(' ')}`.toLowerCase();
     return words.every(word => all.includes(word));
   });
 }

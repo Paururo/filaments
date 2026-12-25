@@ -4,6 +4,7 @@ import { amount, h, icon, iconButton, kilos } from './dom.js';
 import { memory, Store } from './store.js';
 import { spoolCard } from './panels/card.js';
 import { filters, STATES } from './panels/filters.js';
+import { spoolFit } from './panels/fit.js';
 import { colourMap } from './panels/map.js';
 import { numbers } from './panels/numbers.js';
 import { stickers } from './panels/stickers.js';
@@ -17,7 +18,7 @@ const EMPTY = { text: '', material: '', status: '', grams: 0, hue: '', target: n
 
 const app = {
   store, world: null,
-  mode: 'shelf',   // shelf, map, try, numbers or stickers
+  mode: 'shelf',   // shelf, map, try, fit, numbers or stickers
   list: false,     // whether the shelf is shown as a table
   spool: null,     // the id of the spool that is open
   filter: { ...EMPTY, sort: memory.get('sort', 'colour') },
@@ -92,7 +93,7 @@ function measure() {
 // The part of the window that something covers.
 function insets(covered = !panel.hidden) {
   const below = innerHeight - dock.getBoundingClientRect().top;
-  if (small.matches) return { left: 0, right: 0, top: covered ? 8 : above(), bottom: covered ? innerHeight - panel.getBoundingClientRect().top : below };
+  if (small.matches) return { left: 0, right: 0, top: covered ? 8 : above(), bottom: covered ? innerHeight - panel.offsetTop : below }; // where it stops, also while it still slides up
   return { left: 0, right: covered ? panel.offsetWidth + 16 : 0, top: above(), bottom: below };
 }
 
@@ -123,24 +124,25 @@ app.closePanel = () => {
 
 /* ---------- modes ---------- */
 
-const MODES = { map: colourMap, try: tryout, numbers, stickers };
+const MODES = { map: colourMap, try: tryout, fit: spoolFit, numbers, stickers };
+const SCENES = ['map', 'try', 'fit']; // the ones that change the scene
 
 app.go = (mode, options = {}) => {
   const { world } = app;
   if (app.spool) { app.spool = null; world?.release(); address(); }
-  if (app.mode !== mode && (app.mode === 'map' || app.mode === 'try')) world.toShelf();
+  if (app.mode !== mode && SCENES.includes(app.mode)) world?.toShelf();
   app.mode = mode;
   document.body.dataset.mode = mode;
   for (const b of dock.querySelectorAll('button')) if (b.dataset.mode === mode) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   if (mode === 'shelf') setPanel(null);
   else {
     panel.hidden = false; // the scene needs to know how much room there is
-    if (world) world.insets = mode === 'map' || mode === 'try' ? insets(true) : world.insets;
+    if (world && SCENES.includes(mode)) world.insets = insets(true);
     setPanel(MODES[mode](app, options));
   }
   if (mode === 'stickers') { page.replaceChildren(app.open.page); page.scrollTop = 0; }
   cover();
-  if (mode !== 'try') settle();
+  if (mode !== 'try' && mode !== 'fit') settle();
 };
 
 // Shows the table or the sheet of stickers over the scene.

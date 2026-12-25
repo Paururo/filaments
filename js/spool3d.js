@@ -9,6 +9,7 @@ import { canvasTexture, flakes, grainNormals, kraft, noise, TURNS, windingColour
 
 export const RADIUS = 1, WIDTH = 0.67, HOLE = 0.275, CORE = 0.42, FULL = 0.925;
 const WALL = 0.045, COIL = WIDTH - WALL * 2 - 0.012;
+const USUAL = { radius: RADIUS, hole: HOLE, core: CORE, width: WIDTH };
 export const coilRadius = part => Math.sqrt(CORE ** 2 + part * (FULL ** 2 - CORE ** 2));
 const TAU = Math.PI * 2;
 const plain = geometry => {
@@ -35,12 +36,12 @@ function windowPath(middle, half, inner, outer, round) {
   return p;
 }
 
-function sideGeometry(style, detail) {
+function sideGeometry(style, detail, { radius, hole, core }) {
   const shape = new THREE.Shape();
-  shape.absarc(0, 0, RADIUS - 0.012, 0, TAU, false);
-  const hole = new THREE.Path();
-  hole.absarc(0, 0, HOLE, 0, TAU, true);
-  shape.holes.push(hole);
+  shape.absarc(0, 0, radius - 0.012, 0, TAU, false);
+  const middle = new THREE.Path();
+  middle.absarc(0, 0, hole, 0, TAU, true);
+  shape.holes.push(middle);
   if (style === 'paper') {
     for (let k = 0; k < 2; k++) {
       const p = new THREE.Path(), a = Math.PI / 2 + k * Math.PI;
@@ -49,7 +50,8 @@ function sideGeometry(style, detail) {
     }
   } else {
     // five windows; the sixth sector stays solid, for the sticker
-    for (let k = 1; k < 6; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 3, 0.4, 0.5, 0.845, 0.07));
+    const from = core + 0.08, to = radius - 0.155, round = Math.min(0.07, (to - from) / 3);
+    if (round > 0.03) for (let k = 1; k < 6; k++) shape.holes.push(windowPath(-Math.PI / 2 + k * Math.PI / 3, 0.4, from, to, round));
   }
   const g = new THREE.ExtrudeGeometry(shape, {
     depth: WALL - 0.02, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: detail ? 3 : 1, curveSegments: detail ? 72 : 36,
@@ -63,28 +65,28 @@ function lathe(points, segments) {
 }
 
 // Half a reel, or the whole of it, with its axis along x. The side at -x is the one people see.
-function reelGeometry(style, side, detail) {
-  const parts = [], seg = detail ? 96 : 48;
+function reelGeometry(style, side, detail, size = USUAL) {
+  const { radius, hole, core, width } = size, parts = [], seg = detail ? 96 : 48;
   for (const s of side ? [side] : [-1, 1]) {
-    const face = sideGeometry(style, detail);
+    const face = sideGeometry(style, detail, size);
     face.rotateY(s < 0 ? -Math.PI / 2 : Math.PI / 2);
-    face.translate(s * (WIDTH / 2 - WALL / 2), 0, 0);
+    face.translate(s * (width / 2 - WALL / 2), 0, 0);
     parts.push(face);
     if (style !== 'paper') { // a raised lip round the edge
-      const lip = lathe([[0.93, 0.03], [0.985, 0.034], [1.0, 0.02], [1.0, -0.02], [0.985, -0.034], [0.93, -0.03]].reverse(), seg);
+      const lip = lathe([[0.07, 0.03], [0.015, 0.034], [0, 0.02], [0, -0.02], [0.015, -0.034], [0.07, -0.03]].map(([r, y]) => [radius - r, y]).reverse(), seg);
       lip.rotateZ(Math.PI / 2);
-      lip.translate(s * (WIDTH / 2 - WALL / 2), 0, 0);
+      lip.translate(s * (width / 2 - WALL / 2), 0, 0);
       parts.push(lip);
     }
   }
-  const [from, to] = side ? (side < 0 ? [-WIDTH / 2, -0.01] : [0.01, WIDTH / 2]) : [-WIDTH / 2, WIDTH / 2];
-  const hub = lathe([[HOLE, from], [HOLE + 0.055, from], [HOLE + 0.055, to], [HOLE, to], [HOLE, from]].reverse(), seg);
-  const drum = lathe([[HOLE + 0.05, from + (side > 0 ? 0 : WALL)], [CORE - 0.012, from + (side > 0 ? 0 : WALL)], [CORE - 0.012, to - (side < 0 ? 0 : WALL)], [HOLE + 0.05, to - (side < 0 ? 0 : WALL)]].reverse(), seg);
+  const [from, to] = side ? (side < 0 ? [-width / 2, -0.01] : [0.01, width / 2]) : [-width / 2, width / 2], tube = Math.min(0.055, (core - hole) / 2);
+  const hub = lathe([[hole, from], [hole + tube, from], [hole + tube, to], [hole, to], [hole, from]].reverse(), seg);
+  const drum = lathe([[hole + tube - 0.005, from + (side > 0 ? 0 : WALL)], [core - 0.012, from + (side > 0 ? 0 : WALL)], [core - 0.012, to - (side < 0 ? 0 : WALL)], [hole + tube - 0.005, to - (side < 0 ? 0 : WALL)]].reverse(), seg);
   for (const g of [hub, drum]) { g.rotateZ(Math.PI / 2); parts.push(g); }
   if (detail && style !== 'paper') { // ribs between the hub and the drum
     for (let k = 0; k < 6; k++) {
-      const rib = plain(new THREE.BoxGeometry(to - from - WALL, 0.1, 0.022));
-      rib.translate((from + to) / 2, 0.37, 0);
+      const rib = plain(new THREE.BoxGeometry(to - from - WALL, core - hole - 0.045, 0.022));
+      rib.translate((from + to) / 2, (core + hole) / 2 + 0.0225, 0);
       rib.rotateX(k * Math.PI / 3 + Math.PI / 6);
       parts.push(rib);
     }
@@ -95,18 +97,18 @@ function reelGeometry(style, side, detail) {
 /* ---------- the thread ---------- */
 
 // Unit coil: radius 1, axis along x. It is scaled to the amount that is left.
-function coilGeometry() {
-  const around = new THREE.CylinderGeometry(1, 1, COIL, 64, 1, true);
+function coilGeometry({ core = 0.3, radius = 1, width = COIL } = {}) {
+  const around = new THREE.CylinderGeometry(radius, radius, width, 64, 1, true);
   around.rotateZ(Math.PI / 2);
   const parts = [plain(around)];
   for (const s of [-1, 1]) {
-    const face = new THREE.RingGeometry(0.3, 1, 64, 1), p = face.attributes.position, uv = face.attributes.uv;
+    const face = new THREE.RingGeometry(core, radius, 64, 1), p = face.attributes.position, uv = face.attributes.uv;
     for (let i = 0; i < p.count; i++) {
       const row = Math.floor(i / 65), k = i % 65; // by index, so the last segment does not wrap backwards
       uv.setXY(i, k / 64, row);
     }
     face.rotateY(s * Math.PI / 2);
-    face.translate(s * COIL / 2, 0, 0);
+    face.translate(s * width / 2, 0, 0);
     parts.push(plain(face));
   }
   return mergeGeometries(parts);
@@ -449,6 +451,36 @@ export class Spool3D {
     this.sticker.material.dispose();
     this.print?.material.map.dispose();
     this.print?.material.dispose();
+  }
+}
+
+/* ---------- a spool of any size ---------- */
+
+// A white spool to see whether it fits somewhere. Its middle is at the origin.
+export class Sample {
+  constructor() {
+    this.group = new THREE.Group(); // turns to the viewer
+    this.wheel = new THREE.Group(); // turns round its own axis
+    this.reel = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshPhysicalMaterial({ color: '#D3D6D1', roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.4 }));
+    this.coil = new THREE.Mesh(new THREE.BufferGeometry(), plasticMaterial({ material: 'PLA', hex: '#FFFFFF' }));
+    this.white = this.coil.material.color.r; // the picture of the turns makes the colour darker
+    for (const m of [this.reel, this.coil]) { m.castShadow = m.receiveShadow = true; this.wheel.add(m); }
+    this.group.add(this.wheel);
+  }
+
+  // In millimetres.
+  shape(outer, inner, width) {
+    const radius = this.radius = outer / 200, hole = Math.min(inner / 200, radius * 0.8), core = hole + (radius - hole) * 0.2, wide = width / 100;
+    this.reel.geometry.dispose(); this.coil.geometry.dispose();
+    this.reel.geometry = reelGeometry('white', 0, false, { radius, hole, core, width: wide });
+    this.coil.geometry = coilGeometry({ core, radius: core + (radius - 0.075 - core) * 0.86, width: wide - WALL * 2 - 0.012 });
+  }
+
+  paint(hex) { this.coil.material.color.set(hex).multiplyScalar(this.white); }
+
+  dispose() {
+    this.group.removeFromParent();
+    for (const m of [this.reel, this.coil]) { m.geometry.dispose(); m.material.dispose(); }
   }
 }
 

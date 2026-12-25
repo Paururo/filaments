@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { FIELDS } from '../js/data.js';
 
-const TWO = `${FIELDS.join(',')}\nF001,Bambu Lab,PLA Basic,Orange,,,1000,800,open,,2026-01-02,\nF002,Bambu Lab,PLA Matte,Charcoal,,,1000,,sealed,,2026-01-03,\n`;
+const TWO = `${FIELDS.join(',')}\nF001,Bambu Lab,PLA Basic,Orange,,,1000,800,,,,open,,2026-01-02,\nF002,Bambu Lab,PLA Matte,Charcoal,,,1000,,,,,sealed,,2026-01-03,\n`;
 let copy, api, asked;
 globalThis.fetch = async address => {
   asked.push(address);

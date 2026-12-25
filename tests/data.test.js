@@ -10,17 +10,17 @@ const read = (...rows) => data.readList(`${[HEAD, ...rows].join('\n')}\n`, bambu
 const { list: example, problems } = data.readList(file('example.csv'), bambu);
 
 test('a row only needs what the catalogue does not know', () => {
-  const wanted = { id: 'F001', brand: 'Bambu Lab', material: 'PLA Matte', colour: 'Charcoal', code: '11101', hex: '#000000', total_g: '1000', left_g: '650', status: 'open', location: 'X1C slot 1', added: '2026-12-25', notes: 'a, "b" c' };
+  const wanted = { id: 'F001', brand: 'Bambu Lab', material: 'PLA Matte', colour: 'Charcoal', code: '11101', hex: '#000000', total_g: '1000', left_g: '650', outer_mm: '', inner_mm: '', width_mm: '', status: 'open', location: 'X1C slot 1', added: '2026-12-25', notes: 'a, "b" c' };
   for (const row of [
-    'F001,Bambu Lab,PLA Matte,Charcoal,11101,#000000,1000,650,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
-    'F001,Bambu Lab,PLA Matte,Charcoal,,,1000,650,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
-    'F001,,,,11101,,1000,650,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
-    ' f001 ,bambu, pla matte,CHARCOAL,,000000,1000 g,"649,6",Open,"x1c, 1",2026-12-25,"a, ""b""\nc"',
+    'F001,Bambu Lab,PLA Matte,Charcoal,11101,#000000,1000,650,,,,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
+    'F001,Bambu Lab,PLA Matte,Charcoal,,,1000,650,,,,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
+    'F001,,,,11101,,1000,650,,,,open,X1C slot 1,2026-12-25,"a, ""b"" c"',
+    ' f001 ,bambu, pla matte,CHARCOAL,,000000,1000 g,"649,6",,,,Open,"x1c, 1",2026-12-25,"a, ""b""\nc"',
   ]) assert.deepEqual(read(row), { list: [wanted], problems: [] }, row);
 });
 
 test('sealed spools are full and empty ones are nowhere', () => {
-  const { list, problems: none } = read('F001,,,,11101,,1000,,sealed,,,', 'F002,,,,11101,,1000,300,empty,X1C slot 1,,', 'F003,,,,11101,,1000,,open,,,', 'F004,eSUN,PLA+,Fire red,,#c8102e #FFFFFF,,,open,Dry box,,');
+  const { list, problems: none } = read('F001,,,,11101,,1000,,,,,sealed,,,', 'F002,,,,11101,,1000,300,,,,empty,X1C slot 1,,', 'F003,,,,11101,,1000,,,,,open,,,', 'F004,eSUN,PLA+,Fire red,,#c8102e #FFFFFF,,,,,,open,Dry box,,');
   assert.deepEqual(none, []);
   assert.deepEqual(list.map(s => [s.left_g, s.location]), [['1000', ''], ['0', ''], ['', ''], ['', 'Dry box']]);
   assert.equal(list[3].hex, '#C8102E #FFFFFF');
@@ -33,30 +33,63 @@ test('a list saved by Excel is the same list', () => {
 });
 
 test('mistakes are told, with their line', () => {
-  const good = 'F001,,,,11101,,1000,650,open,X1C slot 1,,';
+  const good = 'F001,,,,11101,,1000,650,,,,open,X1C slot 1,,';
   for (const [row, text] of [
-    ['F002,,,,11101,,1000,650,open,,', 'This row has 11 cells instead of 12. A text with a comma needs quotes around it.'],
-    ['F001,,,,11101,,1000,650,open,,,', 'There is another F001.'],
-    ['12,,,,11101,,1000,650,open,,,', 'The id must look like F001.'],
-    [',,,,11101,,1000,650,open,,,', 'The id must look like F001.'],
-    ['F002,Bambu Lab,PLA Basic,Charcoal,11101,,1000,650,open,,,', 'The code 11101 is for PLA Matte Charcoal.'],
-    ['F002,Bambu Lab,PLA Matte,Charcoall,,,1000,650,open,,,', 'This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.'],
-    ['F002,eSUN,PLA Matte,Charcoal,11101,,1000,650,open,,,', 'This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.'],
-    ['F002,eSUN,PLA+,,,#A1B2C3,1000,650,open,,,', 'The colour is missing.'],
-    ['F002,eSUN,PLA+,Red,,red,1000,650,open,,,', 'The hex must look like #A1B2C3.'],
-    ['F002,,,,11101,,1000,650,used,,,', 'The status must be sealed, open or empty.'],
-    ['F002,,,,11101,,1000,650,,,,', 'The status must be sealed, open or empty.'],
-    ['F002,,,,11101,,1000,,sealed,A1 slot 1,,', 'A sealed spool cannot be in a printer.'],
-    ['F002,,,,11101,,1000,650,open,A1 slot 5,,', 'The slots of a printer go from 1 to 4.'],
-    ['F002,,,,11101,,1000,650,open,X1C slot 1,,', 'F001 is in X1C slot 1 too.'],
-    ['F002,,,,11101,,1000,half,open,,,', 'left_g must be a number of grams.'],
-    ['F002,,,,11101,,500,650,open,,,', 'There are 650 g left, and a full spool has 500 g.'],
-    ['F002,,,,11101,,1000,650,open,,25/12/2026,', 'The date must look like 2026-12-25.'],
-    ['F002,,,,11101,,1000,650,open,,2026-25-12,', 'The date must look like 2026-12-25.'],
+    ['F002,,,,11101,,1000,650,,,,open,,', 'This row has 14 cells instead of 15. A text with a comma needs quotes around it.'],
+    ['F001,,,,11101,,1000,650,,,,open,,,', 'There is another F001.'],
+    ['12,,,,11101,,1000,650,,,,open,,,', 'The id must look like F001.'],
+    [',,,,11101,,1000,650,,,,open,,,', 'The id must look like F001.'],
+    ['F002,Bambu Lab,PLA Basic,Charcoal,11101,,1000,650,,,,open,,,', 'The code 11101 is for PLA Matte Charcoal.'],
+    ['F002,Bambu Lab,PLA Matte,Charcoall,,,1000,650,,,,open,,,', 'This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.'],
+    ['F002,eSUN,PLA Matte,Charcoal,11101,,1000,650,,,,open,,,', 'This colour is not in the Bambu Lab catalogue, so it needs a hex, like #A1B2C3.'],
+    ['F002,eSUN,PLA+,,,#A1B2C3,1000,650,,,,open,,,', 'The colour is missing.'],
+    ['F002,eSUN,PLA+,Red,,red,1000,650,,,,open,,,', 'The hex must look like #A1B2C3.'],
+    ['F002,,,,11101,,1000,650,,,,used,,,', 'The status must be sealed, open or empty.'],
+    ['F002,,,,11101,,1000,650,,,,,,,', 'The status must be sealed, open or empty.'],
+    ['F002,,,,11101,,1000,,,,,sealed,A1 slot 1,,', 'A sealed spool cannot be in a printer.'],
+    ['F002,,,,11101,,1000,650,,,,open,A1 slot 5,,', 'The slots of a printer go from 1 to 4.'],
+    ['F002,,,,11101,,1000,650,,,,open,X1C slot 1,,', 'F001 is in X1C slot 1 too.'],
+    ['F002,,,,11101,,1000,half,,,,open,,,', 'left_g must be a number of grams.'],
+    ['F002,,,,11101,,500,650,,,,open,,,', 'There are 650 g left, and a full spool has 500 g.'],
+    ['F002,,,,11101,,1000,650,,,,open,,25/12/2026,', 'The date must look like 2026-12-25.'],
+    ['F002,,,,11101,,1000,650,,,,open,,2026-25-12,', 'The date must look like 2026-12-25.'],
   ]) assert.deepEqual(read(good, '', row).problems.map(p => [p.line, p.text]), [[4, text]], row);
-  const { list, problems: all } = read(good, 'F001,eSUN,PLA+,Red,,,1000,3,used,,,', ',,,,11101,,1000,3,open,,,');
+  const { list, problems: all } = read(good, 'F001,eSUN,PLA+,Red,,,1000,3,,,,used,,,', ',,,,11101,,1000,3,,,,open,,,');
   assert.deepEqual([list.map(s => s.left_g), all.map(p => p.line)], [['650'], [3, 3, 3, 4]], 'everything is told at once, and the first of two with the same id stays');
-  assert.deepEqual(data.readList('id,brand,material,color,code,hex,total_g,left_g,status,location,added,notes\n', bambu).problems, [{ line: 1, text: 'The column colour is missing.' }]);
+  assert.deepEqual(data.readList('id,brand,material,color,code,hex,total_g,left_g,outer_mm,inner_mm,width_mm,status,location,added,notes\n', bambu).problems, [{ line: 1, text: 'The column colour is missing.' }]);
+});
+
+test('the size of a spool', () => {
+  const size = (...mm) => { const { list: [s], problems: found } = read(`F001,,,,11101,,1000,650,${mm.join()},open,,,`); return [s.outer_mm, s.inner_mm, s.width_mm, ...found.map(p => p.text)]; };
+  assert.deepEqual(size('200', '55', '67'), ['200', '55', '67']);
+  assert.deepEqual(size('200 mm', '"55,04"', '65.6MM'), ['200', '55', '65.6']);
+  assert.deepEqual(size('', '', '62'), ['', '', '62']);
+  assert.deepEqual(size('20', '5.5', '6.7'), ['', '', '', 'outer_mm must be in millimetres, like 200.', 'inner_mm must be in millimetres, like 55.', 'width_mm must be in millimetres, like 67.'], 'centimetres');
+  assert.deepEqual(size('2000', '', 'thin'), ['', '', '', 'outer_mm must be in millimetres, like 200.', 'width_mm must be in millimetres, like 67.']);
+  assert.deepEqual(size('100', '100', '60'), ['100', '', '60', 'The inner diameter must be smaller than the outer one.']);
+});
+
+test('what fits in each AMS', () => {
+  // Bambu Lab: 197 to 202 mm across and 50 to 68 mm wide for the AMS; a hole of 53 to 58 mm and 40 to 68 mm wide for the AMS lite
+  const fit = mm => { const [outer_mm, inner_mm, width_mm] = mm.split(' ').map(v => (v === '-' ? '' : v)); return data.fit({ outer_mm, inner_mm, width_mm }); };
+  for (const [size, ...wanted] of [
+    ['200 55 67', 'X1C yes', 'A1 yes'],
+    ['197 53 50', 'X1C yes', 'A1 yes'],
+    ['202 58 68', 'X1C yes', 'A1 yes'],
+    ['196.9 52.9 49.9', 'X1C no outer_mm -0.1 width_mm -0.1', 'A1 no inner_mm -0.1'],
+    ['202.1 58.1 68.1', 'X1C no outer_mm 0.1 width_mm 0.1', 'A1 no inner_mm 0.1 width_mm 0.1'],
+    ['200 55 40', 'X1C no width_mm -10', 'A1 yes'],
+    ['200 55 39.9', 'X1C no width_mm -10.1', 'A1 no width_mm -0.1'],
+    ['300 55 60', 'X1C no outer_mm 98', 'A1 maybe'],
+    ['300 73 60', 'X1C no outer_mm 98', 'A1 no inner_mm 15'],
+    ['- - -', 'X1C ', 'A1 '],
+    ['200 - 60', 'X1C yes', 'A1 '],
+    ['190 - -', 'X1C no outer_mm -7', 'A1 '],
+  ]) assert.deepEqual(fit(size).map(f => [`${f.printer} ${f.verdict}`, ...f.checks.filter(c => c.off).map(c => `${c.name} ${c.off}`)].join(' ')), wanted, size);
+  const which = (name, sizes) => sizes.map(size => fit(size).map(f => Number(f[name])).join(''));
+  assert.deepEqual(which('tight', ['200 55 67', '201.1 55 60', '201 57 67', '200 53.9 60', '203 60 67.5']), ['00', '10', '00', '01', '00']);
+  // plastic can be added to a spool that is small or has a big hole, and not taken away
+  assert.deepEqual(which('adapter', ['200 55 67', '190 55 45', '210 55 67', '190 55 70', '200 73 67', '200 50 67', '200 73 39']), ['00', '10', '00', '00', '01', '00', '11']);
 });
 
 test('the page can work with any list, however broken', () => {
@@ -121,6 +154,7 @@ test('filters', () => {
   assert.ok(data.filterSpools(list, { status: 'low' }).every(s => data.left(s) <= data.LOW));
   assert.equal(data.filterSpools(list, { text: 'zzz' }).length, 0);
   assert.ok(data.filterSpools(list, { text: 'blue matte' }).length > 0);
+  assert.deepEqual(['Hardened', '65.6'].map(text => data.filterSpools(list, { text }).length), [1, 0], 'the sizes are not words to look for');
 });
 
 test('combinations never hold two colours that look alike', () => {
