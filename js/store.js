@@ -8,6 +8,7 @@ import { applyChanges, cleanSpool, EDITABLE, fullName, hasChanges, parseCSV } fr
 export const REPO = 'Paururo/filaments';
 const API = `https://api.github.com/repos/${REPO}`;
 const LONGEST = 7400; // GitHub refuses longer addresses
+const START = '2026-12-25T18:00:00Z'; // what was saved before were tests of the page
 const online = location.hostname.endsWith('.github.io');
 
 // What the browser remembers between visits.
@@ -239,7 +240,7 @@ export class Store extends EventTarget {
   async history() {
     const kept = this.told;
     if (kept && Date.now() - kept.time < 5 * 60e3) return kept.list;
-    const reply = await fetch(`${API}/commits?path=data/filaments.csv&per_page=12`);
+    const reply = await fetch(`${API}/commits?path=data/filaments.csv&per_page=12&since=${START}`);
     if (!reply.ok) throw new Error(`history: ${reply.status}`);
     const list = (await reply.json()).map(({ commit }) => ({ date: commit.author.date.slice(0, 10), text: commit.message.split('\n').filter(Boolean) }));
     this.told = { time: Date.now(), list };
