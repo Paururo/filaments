@@ -51,7 +51,7 @@ export function spoolCard(app, id) {
       ['Size', size],
       ['Fits in', size && fits()],
       ['Added', s.added && day(s.added)],
-      ['Notes', s.notes],
+      ['Notes', s.notes && s.notes.split(/(https:\/\/\S+)/).map((part, i) => (i % 2 ? h('a', { href: part }, part.replace(/^https:\/\/(www\.)?/, '')) : part))],
     ].filter(([, value]) => value).map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
       size && button('See the limits', { name: 'fit', onclick: () => app.go('fit', { spool: s }), 'data-key': 'fit' }));
   }

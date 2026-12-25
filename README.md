@@ -58,7 +58,7 @@ F002,Polymaker,PLA Matte,Lavender,,#9A8FBF,1000,,200,55,65.6,sealed,,2026-01-22,
 | `code` | Colour code of Bambu Lab, with five digits |
 | `hex` | Colour as `#RRGGBB`. Several, separated by spaces, for multicolour filaments |
 | `total_g`, `left_g` | Grams on a full spool, and grams left. `left_g` can be blank if it was not weighed |
-| `outer_mm`, `inner_mm`, `width_mm` | Size of the spool: outer diameter, inner diameter (the hole) and width. They can be blank |
+| `outer_mm`, `inner_mm`, `width_mm` | Size of the spool: outer diameter, inner diameter (the hole) and width. The page draws the spool with them, and uses the usual size for the blank ones |
 | `status` | `sealed`, `open` or `empty` |
 | `location` | `X1C slot 1` to `4` or `A1 slot 1` to `4` for the printers, or any other text |
 | `added` | Date the spool was added |

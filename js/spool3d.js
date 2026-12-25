@@ -4,13 +4,22 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Bag } from './bag.js';
-import { finish, hexes, share } from './data.js';
+import { finish, hexes, share, SIZES } from './data.js';
 import { canvasTexture, flakes, grainNormals, kraft, noise, TURNS, windingColours, windingNormals } from './textures.js';
 
-export const RADIUS = 1, WIDTH = 0.67, HOLE = 0.275, CORE = 0.42, FULL = 0.925;
-const WALL = 0.045, COIL = WIDTH - WALL * 2 - 0.012;
-const USUAL = { radius: RADIUS, hole: HOLE, core: CORE, width: WIDTH };
-export const coilRadius = part => Math.sqrt(CORE ** 2 + part * (FULL ** 2 - CORE ** 2));
+const WALL = 0.045; // how thick each side is
+// The shape of a spool from its measures in millimetres, with the usual one for those that are
+// blank. `core` is where the thread starts, `full` where it ends, and `coil` how wide it is.
+export function shapeOf(size, most = {}) {
+  const [outer, inner, wide] = Object.entries(SIZES).map(([name, { usual }]) => Number(size[name]) || usual);
+  const shrink = Math.min(1, (most.radius ?? Infinity) / (outer / 200), (most.width ?? Infinity) / (wide / 100));
+  const radius = outer / 200 * shrink, hole = Math.min(inner / 200 * shrink, radius * 0.8), width = wide / 100 * shrink, core = Math.max(radius * 0.42, hole + 0.04);
+  return { radius, hole, core, width, full: Math.max(core, radius - 0.075), coil: width - WALL * 2 - 0.012, key: [radius, hole, width].map(v => v.toFixed(4)).join(' ') };
+}
+// The same, for a place on the shelf: a bigger one is drawn smaller, so that it goes between two boards.
+export const shelfShape = spool => shapeOf(spool, { radius: spool.status === 'sealed' ? 1.03 : 1.1, width: 0.85 });
+const USUAL = shapeOf({}), COIL = USUAL.coil;
+const coilRadius = (part, { core, full }) => Math.sqrt(core ** 2 + part * (full ** 2 - core ** 2));
 const TAU = Math.PI * 2;
 const plain = geometry => {
   const g = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -45,7 +54,7 @@ function sideGeometry(style, detail, { radius, hole, core }) {
   if (style === 'paper') {
     for (let k = 0; k < 2; k++) {
       const p = new THREE.Path(), a = Math.PI / 2 + k * Math.PI;
-      p.absarc(Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0.05, 0, TAU, true);
+      p.absarc(Math.cos(a) * 0.62 * radius, Math.sin(a) * 0.62 * radius, 0.05, 0, TAU, true);
       shape.holes.push(p);
     }
   } else {
@@ -83,7 +92,7 @@ function reelGeometry(style, side, detail, size = USUAL) {
   const hub = lathe([[hole, from], [hole + tube, from], [hole + tube, to], [hole, to], [hole, from]].reverse(), seg);
   const drum = lathe([[hole + tube - 0.005, from + (side > 0 ? 0 : WALL)], [core - 0.012, from + (side > 0 ? 0 : WALL)], [core - 0.012, to - (side < 0 ? 0 : WALL)], [hole + tube - 0.005, to - (side < 0 ? 0 : WALL)]].reverse(), seg);
   for (const g of [hub, drum]) { g.rotateZ(Math.PI / 2); parts.push(g); }
-  if (detail && style !== 'paper') { // ribs between the hub and the drum
+  if (detail && style !== 'paper' && core - hole > 0.08) { // ribs between the hub and the drum
     for (let k = 0; k < 6; k++) {
       const rib = plain(new THREE.BoxGeometry(to - from - WALL, core - hole - 0.045, 0.022));
       rib.translate((from + to) / 2, (core + hole) / 2 + 0.0225, 0);
@@ -96,8 +105,9 @@ function reelGeometry(style, side, detail, size = USUAL) {
 
 /* ---------- the thread ---------- */
 
-// Unit coil: radius 1, axis along x. It is scaled to the amount that is left.
-function coilGeometry({ core = 0.3, radius = 1, width = COIL } = {}) {
+// Unit coil: radius 1, axis along x. It is scaled to the amount that is left, and `core` is its
+// hole: the thread must not be seen through the one of the reel.
+function coilGeometry({ core, radius = 1, width = COIL }) {
   const around = new THREE.CylinderGeometry(radius, radius, width, 64, 1, true);
   around.rotateZ(Math.PI / 2);
   const parts = [plain(around)];
@@ -116,8 +126,8 @@ function coilGeometry({ core = 0.3, radius = 1, width = COIL } = {}) {
 
 // The thread itself, turn by turn, for the spool that is looked at from close by.
 // Two layers: a full one, and on top of it a last one that stops half way.
-export function threadGeometry(radius, seed = 0.62) {
-  const pitch = COIL / TURNS, thick = pitch / 2 * 0.98, round = 7;
+function threadGeometry(radius, seed, wide) {
+  const turns = Math.max(6, Math.round(TURNS * wide / COIL)), pitch = wide / turns, thick = pitch / 2 * 0.98, round = 7;
   const position = [], normal = [], uv = [], index = [];
   const tube = (point, count, vOf) => {
     const start = position.length / 3;
@@ -141,23 +151,23 @@ export function threadGeometry(radius, seed = 0.62) {
       index.push(a, b, a + 1, b, b + 1, a + 1);
     }
   };
-  const layer = (r, turns, direction) => (f, v) => {
-    const total = f * turns, whole = Math.floor(total), part = total - whole;
+  const layer = (r, laps, direction) => (f, v) => {
+    const total = f * laps, whole = Math.floor(total), part = total - whole;
     const across = whole + THREE.MathUtils.smoothstep(part, 0.58, 0.72); // steps over once per lap
     const a = total * TAU;
-    return v.set(direction * (-COIL / 2 + pitch * (across + 0.5)), Math.cos(a) * r, Math.sin(a) * r);
+    return v.set(direction * (-wide / 2 + pitch * (across + 0.5)), Math.cos(a) * r, Math.sin(a) * r);
   };
-  const per = 72, last = Math.max(3, Math.round(TURNS * seed));
-  tube(layer(radius - thick - pitch * 0.86, TURNS - 1, 1), (TURNS - 1) * per, f => f);
+  const per = 72, last = Math.max(3, Math.round(turns * seed));
+  tube(layer(radius - thick - pitch * 0.86, turns - 1, 1), (turns - 1) * per, f => f);
   const top = layer(radius - thick, last, 1), end = new THREE.Vector3();
-  tube(top, last * per, f => f * last / TURNS);
+  tube(top, last * per, f => f * last / turns);
   // the loose end goes out to a hole in the side of the reel
   top(1, end);
   const lead = new THREE.CatmullRomCurve3([end.clone(), ...[0.1, 0.22, 0.36].map((d, i) => {
     const a = d * 1.7, r = radius - thick + [0.004, 0.02, 0.05][i];
-    return new THREE.Vector3(THREE.MathUtils.lerp(end.x, COIL / 2 + 0.02, (d / 0.36) ** 1.6), Math.cos(a) * r, Math.sin(a) * r);
+    return new THREE.Vector3(THREE.MathUtils.lerp(end.x, wide / 2 + 0.02, (d / 0.36) ** 1.6), Math.cos(a) * r, Math.sin(a) * r);
   })]);
-  tube((f, v) => lead.getPoint(f, v), 40, () => last / TURNS);
+  tube((f, v) => lead.getPoint(f, v), 40, () => last / turns);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
@@ -328,7 +338,7 @@ function stickerTexture(spool) {
 }
 
 // Cardboard reels hide the thread, so they carry a printed ring of its colour.
-function ringTexture(spool) {
+function ringTexture(spool, { hole, radius }) {
   return canvasTexture(512, 512, (ctx, w) => {
     const list = hexes(spool), c = w / 2, g = ctx.createLinearGradient(60, 60, 452, 452);
     list.forEach((hex, i) => g.addColorStop(list.length === 1 ? 0 : i / (list.length - 1), hex));
@@ -336,7 +346,7 @@ function ringTexture(spool) {
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(c, c, 226, 0, TAU); ctx.arc(c, c, 176, 0, TAU, true); ctx.fill();
     ctx.strokeStyle = 'rgba(60,40,20,.55)'; ctx.lineWidth = 2;
-    for (const r of [166, 104]) { ctx.beginPath(); ctx.arc(c, c, r, 0, TAU); ctx.stroke(); }
+    for (const r of [166, Math.max(104, (hole / radius + 0.03) / 0.93 * 256)]) { ctx.beginPath(); ctx.arc(c, c, r, 0, TAU); ctx.stroke(); }
     ctx.fillStyle = '#3B2A1A'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '700 34px "Bricolage Grotesque", system-ui, sans-serif';
     const text = `${spool.brand}  ${spool.material}`.toUpperCase().slice(0, 26), wide = [...text].map(ch => ctx.measureText(ch).width + 3);
@@ -354,41 +364,46 @@ const planeFor = (w, h) => once(`plane ${w} ${h}`, () => new THREE.PlaneGeometry
 
 export class Spool3D {
   constructor(spool, bambu) {
-    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand) });
+    Object.assign(this, { spool, bambu, part: share(spool), style: reelStyle(spool.brand), shape: shelfShape(spool) });
+    const { shape } = this, { radius, core, width } = shape;
     this.group = new THREE.Group();   // stands on y = 0, turned as the shelf wants
     this.wheel = new THREE.Group();   // turns round its own axis
-    this.wheel.position.y = RADIUS;
+    this.wheel.position.y = radius;
     this.group.add(this.wheel);
     this.side = new THREE.Group();    // what goes with the near side of the reel
-    this.reel = new THREE.Mesh(once(`reel ${this.style} whole`, () => reelGeometry(this.style, 0, false)), reelMaterial(this.style));
-    this.coil = new THREE.Mesh(once('coil', coilGeometry), plasticMaterial(spool, { bambu }));
+    this.reel = new THREE.Mesh(once(`reel ${this.style} whole ${shape.key}`, () => reelGeometry(this.style, 0, false, shape)), reelMaterial(this.style));
+    this.coil = new THREE.Mesh(new THREE.BufferGeometry(), plasticMaterial(spool, { bambu }));
     this.coil.visible = this.part > 0;
     this.wind();
     this.sticker = new THREE.Mesh(planeFor(0.62, 0.29), new THREE.MeshStandardMaterial({ map: stickerTexture(spool), roughness: 0.7, transparent: true }));
-    this.sticker.position.set(-WIDTH / 2 - 0.004, -0.675, 0);
+    const low = core + 0.08, high = radius - 0.155; // between the drum and the edge
+    this.sticker.position.set(-width / 2 - 0.004, -(low + high) / 2, 0);
+    this.sticker.scale.setScalar(THREE.MathUtils.clamp((high - low) / 0.345, 0.2, 1));
     this.sticker.rotation.y = -Math.PI / 2;
     for (const m of [this.reel, this.coil]) { m.castShadow = true; m.receiveShadow = true; }
     this.coil.renderOrder = 1; this.reel.renderOrder = 2; this.sticker.renderOrder = 3;
     this.side.add(this.sticker);
     if (this.style === 'paper') {
-      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ringTexture(spool), roughness: 0.9, transparent: true }));
-      this.print.position.x = -WIDTH / 2 - 0.003;
+      this.print = new THREE.Mesh(planeFor(1.86, 1.86), new THREE.MeshStandardMaterial({ map: ringTexture(spool, shape), roughness: 0.9, transparent: true }));
+      this.print.position.x = -width / 2 - 0.003;
+      this.print.scale.setScalar(radius);
       this.print.rotation.y = -Math.PI / 2;
       this.print.receiveShadow = true;
       this.print.renderOrder = 2;
       this.side.add(this.print);
     }
     this.wheel.add(this.coil, this.reel, this.side);
-    if (spool.status === 'sealed') { this.bag = new Bag(); this.wheel.add(this.bag.mesh); }
+    if (spool.status === 'sealed') { this.bag = new Bag(shape); this.wheel.add(this.bag.mesh); }
     // what the pointer touches
-    this.proxy = new THREE.Mesh(once('touch', () => new THREE.CylinderGeometry(RADIUS, RADIUS, WIDTH, 20).rotateZ(Math.PI / 2).translate(0, RADIUS, 0)));
+    this.proxy = new THREE.Mesh(once(`touch ${shape.key}`, () => new THREE.CylinderGeometry(radius, radius, width, 20).rotateZ(Math.PI / 2).translate(0, radius, 0)));
     this.proxy.visible = false;
     this.group.add(this.proxy);
   }
 
   // As much thread as there is left.
   wind() {
-    const r = coilRadius(this.part);
+    const { core, coil } = this.shape, r = coilRadius(this.part, this.shape), hole = Math.min(0.98, Math.ceil(core / r * 50) / 50);
+    this.coil.geometry = once(`coil ${coil.toFixed(3)} ${hole}`, () => coilGeometry({ core: hole, width: coil }));
     this.coil.scale.set(1, r, r);
   }
 
@@ -414,17 +429,17 @@ export class Spool3D {
     }
     this.fine = new THREE.Group();
     this.halves = [-1, 1].map(s => {
-      const m = new THREE.Mesh(once(`reel ${this.style} ${s}`, () => reelGeometry(this.style, s, true)), reelMaterial(this.style));
+      const m = new THREE.Mesh(once(`reel ${this.style} ${s} ${this.shape.key}`, () => reelGeometry(this.style, s, true, this.shape)), reelMaterial(this.style));
       m.castShadow = m.receiveShadow = true;
       m.renderOrder = 2;
       return m;
     });
-    const r = coilRadius(this.part), full = this.part > 0.02;
-    this.thread = new THREE.Mesh(full ? threadGeometry(r, 0.35 + (this.part * 7.3 % 1) * 0.5) : new THREE.BufferGeometry(), threadMaterial(this.spool, this.bambu));
+    const { core: drum, coil: wide } = this.shape, r = coilRadius(this.part, this.shape), full = this.part > 0.02;
+    this.thread = new THREE.Mesh(full ? threadGeometry(r, 0.35 + (this.part * 7.3 % 1) * 0.5, wide) : new THREE.BufferGeometry(), threadMaterial(this.spool, this.bambu));
     this.thread.castShadow = this.thread.receiveShadow = true;
     this.thread.material.emissiveIntensity = this.thread.material.userData.look === 'glow' ? this.dusk ?? 0 : this.thread.material.emissiveIntensity;
-    const core = new THREE.Mesh(once('core', () => {
-      const g = lathe([[CORE - 0.01, -COIL / 2 - 0.004], [CORE + 0.012, -COIL / 2 - 0.004], [CORE + 0.012, COIL / 2 + 0.004], [CORE - 0.01, COIL / 2 + 0.004], [CORE - 0.01, -COIL / 2 - 0.004]].reverse(), 72);
+    const core = new THREE.Mesh(once(`core ${this.shape.key}`, () => {
+      const end = wide / 2 + 0.004, g = lathe([[drum - 0.01, -end], [drum + 0.012, -end], [drum + 0.012, end], [drum - 0.01, end], [drum - 0.01, -end]].reverse(), 72);
       g.rotateZ(Math.PI / 2);
       return g;
     }), reelMaterial('paper'));
@@ -468,12 +483,12 @@ export class Sample {
     this.group.add(this.wheel);
   }
 
-  // In millimetres.
-  shape(outer, inner, width) {
-    const radius = this.radius = outer / 200, hole = Math.min(inner / 200, radius * 0.8), core = hole + (radius - hole) * 0.2, wide = width / 100;
+  measure(size) {
+    const shape = shapeOf(size);
+    this.radius = shape.radius;
     this.reel.geometry.dispose(); this.coil.geometry.dispose();
-    this.reel.geometry = reelGeometry('white', 0, false, { radius, hole, core, width: wide });
-    this.coil.geometry = coilGeometry({ core, radius: core + (radius - 0.075 - core) * 0.86, width: wide - WALL * 2 - 0.012 });
+    this.reel.geometry = reelGeometry('white', 0, false, shape);
+    this.coil.geometry = coilGeometry({ core: shape.core, radius: coilRadius(0.8, shape), width: shape.coil });
   }
 
   paint(hex) { this.coil.material.color.set(hex).multiplyScalar(this.white); }
@@ -484,4 +499,4 @@ export class Sample {
   }
 }
 
-export { COIL, reelGeometry, reelMaterial, stickerTexture };
+export { reelGeometry, reelMaterial, stickerTexture };

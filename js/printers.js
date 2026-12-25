@@ -542,7 +542,8 @@ export class A1 extends Printer {
     this.exits = [-0.53, -0.36, 0.36, 0.53].map((x, i) => this.group.worldToLocal(this.feeders.localToWorld(V3(x, 0.46, i === 0 || i === 3 ? 0.3 : 0.26))));
   }
 
-  seat(i) { const [x, c] = this.places[i]; return { position: V3(LITE + x, c.y - 1, c.x), angle: 0 }; }
+  // It holds a spool by its hole, so the place depends on how big the spool is.
+  seat(i, radius = 1) { const [x, c] = this.places[i]; return { position: V3(LITE + x, c.y - radius, c.x), angle: 0 }; }
 
   cables() {
     this.tubes = [0, 1, 2, 3].map(() => { const m = new THREE.Mesh(new THREE.BufferGeometry(), paint('#EEF1EE', 0.3, { transparent: true, opacity: 0.86 })); m.castShadow = true; this.group.add(m); return m; });

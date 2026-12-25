@@ -114,11 +114,22 @@ function merged(a, b) {
   return g;
 }
 
+// The film is worked out for the usual reel. For another size its rings go where they are in
+// that one: the hole, both ends of the windows, and the edge.
+function fitted(usual, { radius, hole, core, width }) {
+  const start = Math.min(core + 0.08, radius * 0.9), from = [0, 0.275, 0.5, 0.845, 1], to = [0, hole, start, Math.max(start, radius - 0.155), radius];
+  const g = usual.clone(), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const r = Math.hypot(p.getY(i), p.getZ(i)), k = from.findIndex(v => v > r);
+    const wanted = k < 0 ? r * radius : lerp(to[k - 1], to[k], (r - from[k - 1]) / (from[k] - from[k - 1])), by = r ? wanted / r : 1;
+    p.setXYZ(i, p.getX(i) * width / (HALF * 2), p.getY(i) * by, p.getZ(i) * by);
+  }
+  return g;
+}
+
 const made = new Map();
-const bagGeometry = fine => {
-  if (!made.has(fine)) made.set(fine, fine ? merged(shell(540, 110), seam(150, 26)) : merged(shell(216, 48), seam(56, 10)));
-  return made.get(fine);
-};
+const kept = (key, make) => made.get(key) ?? made.set(key, make()).get(key);
+const bagGeometry = (fine, shape) => kept(`${fine} ${shape.key}`, () => fitted(kept(fine, () => (fine ? merged(shell(540, 110), seam(150, 26)) : merged(shell(216, 48), seam(56, 10)))), shape));
 
 // Creases that go in every direction and meet in sharp edges, as in thin plastic. The
 // colours hold the direction of the film, and the alpha how white it is on the edges.
@@ -166,13 +177,14 @@ function film() {
 
 let shared = null;
 export class Bag {
-  constructor() {
-    this.mesh = new THREE.Mesh(bagGeometry(false), shared ??= film());
+  constructor(shape) {
+    this.shape = shape;
+    this.mesh = new THREE.Mesh(bagGeometry(false, shape), shared ??= film());
     this.mesh.renderOrder = 6;
     this.mesh.receiveShadow = true;
   }
 
-  setDetail(on) { this.mesh.geometry = bagGeometry(on); }
+  setDetail(on) { this.mesh.geometry = bagGeometry(on, this.shape); }
 
   // Takes the bag off: air comes in, and it slides up and away. From 0 (on) to 1 (off).
   slip(t) {

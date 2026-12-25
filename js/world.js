@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { calm, ease, Stage } from './stage.js';
 import { Workshop } from './workshop.js';
-import { plasticMaterial, RADIUS, Sample, Spool3D } from './spool3d.js';
+import { plasticMaterial, Sample, shelfShape, Spool3D } from './spool3d.js';
 import { A1, X1C } from './printers.js';
 import { partNames, pieceParts, toolPath } from './pieces.js';
 import { hexes, lab, loads, palettes, SIZES } from './data.js';
@@ -139,7 +139,7 @@ export class World {
     this.seated = new Map();
     for (const [name, spools] of Object.entries(seats)) spools.forEach((spool, i) => {
       if (!spool) return;
-      const seat = this.printers[name].seat(i);
+      const seat = this.printers[name].seat(i, shelfShape(spool).radius);
       this.seated.set(spool.id, { position: seat.position.add(this.printers[name].group.position), angle: seat.angle, scale: 1, printer: name, slot: i });
     });
     const shelf = list.filter(s => !this.seated.has(s.id)), wanted = new Set(list.map(s => s.id));
@@ -286,7 +286,7 @@ export class World {
       if (this.mode === 'shelf') { if (old && !old.leaving && old !== this.held?.actor) this.nudge(old, 0); if (now) this.nudge(now, 1); }
     }
     const actor = this.actors.get(id);
-    this.onHover(what && { ...what, at: actor ? this.stage.toPage(actor.obj.group.position.clone().add(V3(0, RADIUS * 2 * actor.obj.group.scale.x, 0))) : null, page: this.pointing });
+    this.onHover(what && { ...what, at: actor ? this.stage.toPage(actor.obj.group.position.clone().add(V3(0, actor.obj.shape.radius * 2 * actor.obj.group.scale.x, 0))) : null, page: this.pointing });
   }
 
   // The same, when something outside the scene points at a spool.
@@ -383,7 +383,7 @@ export class World {
     const { held, stage } = this;
     if (this.mode === 'map') this.poseMap();
     if (!held) return;
-    const { obj } = held.actor, g = obj.group, camera = stage.camera.quaternion, middle = RADIUS;
+    const { obj } = held.actor, g = obj.group, camera = stage.camera.quaternion, middle = obj.shape.radius;
     const tall = 2.25, spot = this.spot(tall / held.zoom, 0.68, (tall + held.open * 1.5) / held.zoom);
     const turned = camera.clone().multiply(euler(held.pitch, 0)).multiply(euler(0, held.yaw + (held.twist ?? 0)));
     const centre = held.from.position.clone().add(V3(0, middle * held.from.scale, 0)).lerp(spot, held.out);
@@ -421,7 +421,7 @@ export class World {
     const from = { position: g.position.clone(), quaternion: g.quaternion.clone(), scale: g.scale.x };
     const home = actor.leaving ? null : actor.home;
     if (!home) return;
-    const end = turnY(home.angle), middle = V3(0, RADIUS, 0);
+    const end = turnY(home.angle), middle = V3(0, obj.shape.radius, 0);
     const a = from.position.clone().add(middle.clone().applyQuaternion(from.quaternion)), b = home.position.clone().add(middle);
     const done = await stage.tween(760, t => {
       g.quaternion.slerpQuaternions(from.quaternion, end, smoothstep(t, 0, 0.9));
@@ -469,7 +469,7 @@ export class World {
         group.traverse(o => { if (o.isMesh && o !== part && o.layers.mask) { hidden.push([o, o.layers.mask]); o.layers.mask = 0; } });
         stage.front.scene.add(group);
         camera.position.copy(group.position).add(V3(2, 2, 5));
-        camera.lookAt(group.position.clone().add(V3(0, RADIUS, 0)));
+        camera.lookAt(group.position.clone().add(V3(0, obj.shape.radius, 0)));
         camera.updateMatrixWorld();
         stage.front.warm(camera, i);
         home.add(group);
@@ -520,7 +520,7 @@ export class World {
       const slot = ids.indexOf(actor.id), seat = this.seated.get(actor.id);
       if (actor.obj.bag) actor.obj.bag.mesh.visible = slot < 0;
       if (slot >= 0) {
-        const to = printer.seat(slot), at = to.position.add(printer.group.position);
+        const to = printer.seat(slot, actor.obj.shape.radius), at = to.position.add(printer.group.position);
         if (actor.obj.group.position.distanceTo(at) > 0.01 || actor.obj.group.scale.x !== 1) this.move(actor, { position: at, angle: 0, scale: 1 }, { ms: 1000, delay: slot * 90, arc: 3.2, lift: 0.8 });
       } else if (seat && seat.printer === name) this.move(actor, { ...seat, scale: 0.001 }, { ms: 350, arc: 0 });
       else if (actor.away || actor.obj.group.position.distanceTo(actor.home.position) > 0.01) this.move(actor, actor.home, { ms: 900, arc: 2.6 });
@@ -590,7 +590,7 @@ export class World {
 
   // A spool of this size goes into the AMS of each printer if it fits there. If not, it waits on the bench.
   tryFit(size, verdicts, { now = false } = {}) {
-    const { stage } = this, [outer, inner, width] = Object.entries(SIZES).map(([name, { usual }]) => Number(size[name]) || usual);
+    const { stage } = this, measures = Object.keys(SIZES).map(name => size[name]).join(' ');
     this.tried = [size, verdicts];
     if (this.mode !== 'fit') {
       this.mode = 'fit';
@@ -601,15 +601,14 @@ export class World {
       stage.fly(this.fitView(), 1100);
     }
     for (const [name, printer] of Object.entries(this.printers)) {
-      const verdict = verdicts[name], fits = verdict === 'yes', slot = TRIED[name], at = printer.group.position, measures = `${outer} ${inner} ${width}`;
+      const verdict = verdicts[name], fits = verdict === 'yes', slot = TRIED[name], at = printer.group.position;
       let sample = this.samples.get(name);
       const fresh = !sample;
       if (fresh) { this.samples.set(name, sample = Object.assign(new Sample(), { inside: 0 })); stage.room.scene.add(sample.group); }
       const { group } = sample, resized = sample.measures !== measures;
-      if (resized) { sample.measures = measures; sample.shape(outer, inner, width); }
+      if (resized) { sample.measures = measures; sample.measure(size); }
       sample.paint(VERDICT[verdict]);
-      // the AMS holds a spool from below, and the AMS lite by its hole
-      const seat = printer.seat(slot).position.add(at).add(V3(0, name === 'X1C' ? sample.radius : RADIUS, 0));
+      const seat = printer.seat(slot, sample.radius).position.add(at).add(V3(0, sample.radius, 0));
       const bench = V3(at.x + (name === 'X1C' ? 0.25 : 1.65), sample.radius, at.z + (name === 'X1C' ? 2.95 : 2.55));
       const from = fresh ? bench : group.position.clone(), to = fits ? seat : bench, was = sample.inside, far = Math.min(1, from.distanceTo(to) / 2);
       stage.tween(now ? 0 : far > 0.1 ? 1000 : 300, t => {
@@ -750,7 +749,7 @@ export class World {
   mapPlace(actor) {
     const { map, stage } = this, { size } = map, quaternion = stage.camera.quaternion.clone().multiply(euler(0.12, 1.0));
     const position = (actor.spot ?? this.spotOf(hexes(actor.obj.spool)[0])).clone().applyQuaternion(map.group.quaternion).add(map.base);
-    return { position: position.sub(V3(0, RADIUS * size, 0).applyQuaternion(quaternion)), quaternion, scale: size };
+    return { position: position.sub(V3(0, actor.obj.shape.radius * size, 0).applyQuaternion(quaternion)), quaternion, scale: size };
   }
 
   poseMap() {
