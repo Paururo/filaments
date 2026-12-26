@@ -1,5 +1,5 @@
 // Whether a spool fits in the AMS of each printer, from its three measures.
-import { fit, millimetres, PRINTERS, SIZES } from '../data.js';
+import { fit, millimetres, PRINTERS, SIZES, SMALL } from '../data.js';
 import { h, icon } from '../dom.js';
 
 const MARK = { yes: 'check', no: 'close', maybe: 'ask' };
@@ -27,22 +27,24 @@ export function spoolFit(app, { spool = null } = {}) {
 
   // A line with the part that is allowed, and a dot where the spool is.
   function check({ name, least, most, value, off }) {
-    const room = Math.max(8, (most - least) * 0.7), part = mm => `${Math.min(100, Math.max(0, (mm - least + room) / (most - least + room * 2) * 100))}%`;
+    const room = least ? Math.max(8, (most - least) * 0.7) : 8, start = least ? least - room : most - 40;
+    const part = mm => `${Math.min(100, Math.max(0, (mm - start) / (most + room - start) * 100))}%`;
     return h('div', { class: `check${off ? ' off' : ''}` },
       h('span', {}, SIZES[name].name),
       h('span', { class: 'track', 'aria-hidden': 'true', style: { '--from': part(least), '--to': part(most) } }, value !== null && h('i', { style: { left: part(value) } })),
-      h('span', { class: 'limits' }, `${least} to ${most} mm`),
+      h('span', { class: 'limits' }, least ? `${least} to ${most} mm` : `up to ${most} mm`),
       off !== 0 && h('b', {}, `${Math.abs(off)} mm too ${TOO[name][off > 0 ? 1 : 0]}`));
   }
 
   const title = ({ printer, verdict }) => ({ yes: 'It fits in the ', no: 'It does not fit in the ', maybe: 'Check it in the ', '': '' }[verdict] + PRINTERS[printer]);
 
-  function answer({ printer, checks, verdict, tight, huge, adapter }) {
+  function answer({ printer, checks, verdict, tight, huge, small, adapter }) {
     const blank = checks.filter(c => c.value === null).map(c => SIZES[c.name].name.toLowerCase());
     const note = verdict === 'no' ? adapter && 'You can print an adapter to fix that.'
       : verdict === '' ? `Type the ${join(blank)}.`
         : huge ? 'Bambu Lab gives no limit for the outer diameter here, but a spool this big may touch the next one.'
-          : tight && 'Only just, so measure it again.';
+          : [small && `Bambu Lab asks for ${SMALL} mm or more. A smaller spool goes in, but the rollers may not turn it well. A printed ring round it fixes that.`,
+            tight && 'Only just, so measure it again.'].filter(Boolean).join(' ');
     return h('section', { class: `answer ${verdict}` },
       h('div', { class: 'row' }, h('span', { class: 'mark' }, verdict ? icon(MARK[verdict]) : ''), h('h3', {}, title({ printer, verdict })), h('span', { class: 'gap' }), h('span', { class: 'label' }, printer)),
       checks.map(check), note && h('p', { class: 'hint' }, note));

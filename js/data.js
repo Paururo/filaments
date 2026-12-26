@@ -116,9 +116,11 @@ export function millimetres(name, text) {
   return mm === null || (mm >= least && mm <= most) ? mm && Math.round(mm * 10) / 10 : NaN;
 }
 
-// What fits in the AMS of each printer, in millimetres, as Bambu Lab says.
+// What fits in the AMS of each printer, in millimetres, as Bambu Lab says. For the AMS it also asks for
+// 197 mm across, but a smaller spool does go in: that is only a warning, `small`.
+export const SMALL = 197;
 export const LIMITS = {
-  X1C: { source: 'https://wiki.bambulab.com/en/knowledge-sharing/notes-AMS', outer_mm: [197, 202], width_mm: [50, 68] },
+  X1C: { source: 'https://wiki.bambulab.com/en/knowledge-sharing/notes-AMS', outer_mm: [0, 202], width_mm: [50, 68] },
   A1: { source: 'https://wiki.bambulab.com/en/ams-lite/manual/faq', inner_mm: [53, 58], width_mm: [40, 68] },
 };
 
@@ -133,8 +135,9 @@ export function fit(size) {
     });
     const wrong = checks.filter(c => c.off), blank = checks.some(c => c.value === null);
     const huge = Number(size.outer_mm) > LIMITS.X1C.outer_mm[1]; // the AMS lite has no limit for this
+    const small = printer === 'X1C' && Number(size.outer_mm) > 0 && Number(size.outer_mm) < SMALL;
     return {
-      printer, checks, source, huge,
+      printer, checks, source, huge, small,
       verdict: wrong.length ? 'no' : blank ? '' : huge ? 'maybe' : 'yes',
       tight: !wrong.length && checks.some(c => c.value !== null && Math.min(c.value - c.least, c.most - c.value) < 1),
       // plastic can be added round the spool or inside the hole, and not taken away

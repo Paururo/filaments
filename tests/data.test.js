@@ -70,13 +70,13 @@ test('the size of a spool', () => {
 });
 
 test('what fits in each AMS', () => {
-  // Bambu Lab: 197 to 202 mm across and 50 to 68 mm wide for the AMS; a hole of 53 to 58 mm and 40 to 68 mm wide for the AMS lite
+  // Bambu Lab: up to 202 mm across and 50 to 68 mm wide for the AMS; a hole of 53 to 58 mm and 40 to 68 mm wide for the AMS lite
   const fit = mm => { const [outer_mm, inner_mm, width_mm] = mm.split(' ').map(v => (v === '-' ? '' : v)); return data.fit({ outer_mm, inner_mm, width_mm }); };
   for (const [size, ...wanted] of [
     ['200 55 67', 'X1C yes', 'A1 yes'],
     ['197 53 50', 'X1C yes', 'A1 yes'],
     ['202 58 68', 'X1C yes', 'A1 yes'],
-    ['196.9 52.9 49.9', 'X1C no outer_mm -0.1 width_mm -0.1', 'A1 no inner_mm -0.1'],
+    ['196.9 52.9 49.9', 'X1C no width_mm -0.1', 'A1 no inner_mm -0.1'],
     ['202.1 58.1 68.1', 'X1C no outer_mm 0.1 width_mm 0.1', 'A1 no inner_mm 0.1 width_mm 0.1'],
     ['200 55 40', 'X1C no width_mm -10', 'A1 yes'],
     ['200 55 39.9', 'X1C no width_mm -10.1', 'A1 no width_mm -0.1'],
@@ -84,10 +84,16 @@ test('what fits in each AMS', () => {
     ['300 73 60', 'X1C no outer_mm 98', 'A1 no inner_mm 15'],
     ['- - -', 'X1C ', 'A1 '],
     ['200 - 60', 'X1C yes', 'A1 '],
-    ['190 - -', 'X1C no outer_mm -7', 'A1 '],
+    ['190 - -', 'X1C ', 'A1 '],
+    ['195 80 57', 'X1C yes', 'A1 no inner_mm 22'],
+    ['166 50 55', 'X1C yes', 'A1 no inner_mm -3'],
+    ['205 50 51', 'X1C no outer_mm 3', 'A1 no inner_mm -3'],
+    ['200 50 75', 'X1C no width_mm 7', 'A1 no inner_mm -3 width_mm 7'],
   ]) assert.deepEqual(fit(size).map(f => [`${f.printer} ${f.verdict}`, ...f.checks.filter(c => c.off).map(c => `${c.name} ${c.off}`)].join(' ')), wanted, size);
   const which = (name, sizes) => sizes.map(size => fit(size).map(f => Number(f[name])).join(''));
   assert.deepEqual(which('tight', ['200 55 67', '201.1 55 60', '201 57 67', '200 53.9 60', '203 60 67.5']), ['00', '10', '00', '01', '00']);
+  // under 197 mm across it goes in the AMS, but it may not turn well
+  assert.deepEqual(which('small', ['200 55 67', '197 55 67', '196.9 55 67', '166 50 55', '- 55 67']), ['00', '00', '10', '10', '00']);
   // plastic can be added to a spool that is small or has a big hole, and not taken away
   assert.deepEqual(which('adapter', ['200 55 67', '190 55 45', '210 55 67', '190 55 70', '200 73 67', '200 50 67', '200 73 39']), ['00', '10', '00', '00', '01', '00', '11']);
 });

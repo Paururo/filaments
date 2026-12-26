@@ -30,7 +30,8 @@ The spools in these pictures are an [example](https://paururo.github.io/filament
 - **AMS fit.** Type the outer diameter, the inner diameter and the width of a spool, and it
   says if it fits in the AMS of each printer. The limits are the ones that Bambu Lab gives
   for the [AMS](https://wiki.bambulab.com/en/knowledge-sharing/notes-AMS) and the
-  [AMS lite](https://wiki.bambulab.com/en/ams-lite/manual/faq). If the size of a spool is in
+  [AMS lite](https://wiki.bambulab.com/en/ams-lite/manual/faq), but for one: a spool under
+  197 mm across fits in the AMS, with a warning that it may not turn well. If the size of a spool is in
   the list, its card says it too.
 - **Numbers.** Grams of each material, what is running low, and the latest changes.
 - **Stickers.** Labels to print, with a code that opens the card of the spool on a phone.
